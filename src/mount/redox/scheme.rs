@@ -10,26 +10,26 @@ use libredox::Fd;
 use redox_path::RedoxReference;
 use redox_path::RedoxScheme;
 use redox_path::RedoxStr;
-use redox_scheme::{scheme::SchemeSync, CallerCtx, OpenResult, SendFdRequest, Socket};
+use redox_scheme::{CallerCtx, OpenResult, SendFdRequest, Socket, scheme::SchemeSync};
 use smallvec::SmallVec;
-use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
-use syscall::dirent::DirentBuf;
-use syscall::error::{
-    Error, Result, EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR,
-    ENOTEMPTY, EOPNOTSUPP, EPERM, EXDEV,
-};
-use syscall::flag::{
-    EventFlags, MapFlags, StdFsCallKind, O_ACCMODE, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW,
-    O_RDONLY, O_RDWR, O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY,
-};
-use syscall::schemev2::NewFdFlags;
 use syscall::FobtainFdFlags;
 use syscall::FsCall;
 use syscall::MunmapFlags;
+use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
+use syscall::dirent::DirentBuf;
+use syscall::error::{
+    EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR, ENOTEMPTY,
+    EOPNOTSUPP, EPERM, EXDEV, Error, Result,
+};
+use syscall::flag::{
+    EventFlags, MapFlags, O_ACCMODE, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_RDONLY, O_RDWR,
+    O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY, StdFsCallKind,
+};
+use syscall::schemev2::NewFdFlags;
 
 use redox_path::RedoxPath;
 
-use crate::{Disk, FileSystem, Node, Transaction, TreeData, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, Disk, FileSystem, Node, Transaction, TreeData, TreePtr};
 
 use super::resource::{DirResource, Entry, FileMmapInfo, FileResource, Resource};
 

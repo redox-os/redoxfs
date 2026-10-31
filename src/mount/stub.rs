@@ -1,6 +1,6 @@
 use std::{io, path::Path};
 
-use crate::{filesystem, Disk};
+use crate::{Disk, filesystem};
 
 pub fn mount<D, P, T, F>(
     mut _filesystem: filesystem::FileSystem<D>,

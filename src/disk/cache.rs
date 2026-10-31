@@ -2,8 +2,8 @@ use std::collections::{HashMap, VecDeque};
 use std::{cmp, ptr};
 use syscall::error::Result;
 
-use crate::disk::Disk;
 use crate::BLOCK_SIZE;
+use crate::disk::Disk;
 
 fn copy_memory(src: &[u8], dest: &mut [u8]) -> usize {
     let len = cmp::min(src.len(), dest.len());
@@ -63,7 +63,7 @@ impl<T: Disk> Disk for DiskCache<T> {
         }
 
         if failed {
-            self.inner.read_at(block, buffer)?;
+            unsafe { self.inner.read_at(block, buffer)? };
 
             read = 0;
             for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {
@@ -86,7 +86,7 @@ impl<T: Disk> Disk for DiskCache<T> {
         //TODO: Write only blocks that have changed
         // println!("Cache write at {}", block);
 
-        self.inner.write_at(block, buffer)?;
+        unsafe { self.inner.write_at(block, buffer)? };
 
         let mut written = 0;
         for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {

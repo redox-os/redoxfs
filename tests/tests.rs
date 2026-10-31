@@ -1,5 +1,5 @@
 use core::panic::AssertUnwindSafe;
-use redoxfs::{unmount_path, DirEntry, DiskMemory, DiskSparse, FileSystem, Node, TreePtr};
+use redoxfs::{DirEntry, DiskMemory, DiskSparse, FileSystem, Node, TreePtr, unmount_path};
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::catch_unwind;
@@ -48,10 +48,12 @@ where
             }
         } else {
             //FIXME: cargo_bin is broken when cross compiling. This is redoxer specific workaround
-            env::set_var(
-                "CARGO_BIN_EXE_redoxfs",
-                "/root/target/x86_64-unknown-redox/debug/redoxfs",
-            );
+            unsafe {
+                env::set_var(
+                    "CARGO_BIN_EXE_redoxfs",
+                    "/root/target/x86_64-unknown-redox/debug/redoxfs",
+                );
+            }
         }
         let mut mount_cmd = Command::new(assert_cmd::cargo_bin!("redoxfs"));
         mount_cmd.arg("-d").arg(dbg!(&fs)).arg(dbg!(&mount_path));

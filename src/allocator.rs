@@ -2,7 +2,7 @@ use alloc::{collections::BTreeSet, vec::Vec};
 use core::{fmt, mem, ops, slice};
 use endian_num::Le;
 
-use crate::{BlockAddr, BlockLevel, BlockMeta, BlockPtr, BlockTrait, Node, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, BlockAddr, BlockLevel, BlockMeta, BlockPtr, BlockTrait, Node, TreePtr};
 
 pub const ALLOC_LIST_ENTRIES: usize =
     (BLOCK_SIZE as usize - mem::size_of::<BlockPtr<AllocList>>()) / mem::size_of::<AllocEntry>();

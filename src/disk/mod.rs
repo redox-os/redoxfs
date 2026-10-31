@@ -68,8 +68,6 @@ impl Disk for Box<dyn Disk> {
     }
 
     fn size(&mut self) -> Result<u64> {
-        {
-            (**self).size()
-        }
+        (**self).size()
     }
 }

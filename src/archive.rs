@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use crate::{Disk, FileSystem, Node, Transaction, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, Disk, FileSystem, Node, Transaction, TreePtr};
 
 fn syscall_err(err: syscall::Error) -> io::Error {
     io::Error::from_raw_os_error(err.errno)

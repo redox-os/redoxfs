@@ -2,20 +2,20 @@ use std::collections::HashMap;
 use std::os::fd::IntoRawFd;
 use std::ptr::NonNull;
 
-use libredox::{flag, Fd};
+use libredox::{Fd, flag};
 use redox_buffer_pool::{AllocationStrategy, NoHandle};
 use redox_rings::op::{DiskOpCqe, DiskOpKind, DiskOpSqe};
 use redox_rings::raw::RingPushError;
 use redox_rings::sync::{BlockingConsumer, BlockingProducer, FutexWaitResult, WaitNotify};
-use syscall::error::{Error, Result};
 use syscall::CallFlags;
-use syscall::TimeSpec;
 use syscall::EIO;
 use syscall::ENOMEM;
+use syscall::TimeSpec;
+use syscall::error::{Error, Result};
 use zerocopy::IntoBytes;
 
 use super::Disk;
-use crate::{DiskFile, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, DiskFile};
 
 const POOL_SIZE: u32 = 4 * 1024 * 1024; // 4 MiB pool
 
@@ -64,7 +64,7 @@ pub struct DiskRing {
 
 impl DiskRing {
     pub fn from_fd(ring_fd: Fd, df: DiskFile, disk_size: u64) -> Result<Self> {
-        use libredox::call::{mmap, MmapArgs};
+        use libredox::call::{MmapArgs, mmap};
         use redox_rings::op::{RingCallVerb, RingSetupFlags, RingSetupParams};
 
         let disk_fd = Fd::new(df.file.into_raw_fd() as usize);
@@ -72,7 +72,9 @@ impl DiskRing {
             u64::try_from(disk_fd.stat()?.st_blksize).map_err(|_| Error::new(syscall::EINVAL))?;
 
         if !BLOCK_SIZE.is_multiple_of(sector_size) {
-            log::error!("block size must be a multiple of sector size: BLOCK_SIZE={BLOCK_SIZE}, sector_size={sector_size}");
+            log::error!(
+                "block size must be a multiple of sector size: BLOCK_SIZE={BLOCK_SIZE}, sector_size={sector_size}"
+            );
             return Err(Error::new(syscall::EINVAL));
         }
 
@@ -275,7 +277,7 @@ impl Disk for DiskRing {
     }
 
     unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
-        self.write_at_batched(&[(block, buffer)])
+        unsafe { self.write_at_batched(&[(block, buffer)]) }
     }
 
     unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {

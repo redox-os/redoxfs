@@ -17,7 +17,7 @@ use std::{mem::MaybeUninit, ptr::addr_of_mut, sync::atomic::Ordering};
 
 #[cfg(target_os = "redox")]
 use redoxfs::ring::DiskRing;
-use redoxfs::{mount, Disk, DiskCache, DiskFile, FileSystem};
+use redoxfs::{Disk, DiskCache, DiskFile, FileSystem, mount};
 use termion::input::TermRead;
 use uuid::Uuid;
 
@@ -182,7 +182,9 @@ fn filesystem_by_path(
                     }
 
                     Err(err) => {
-                        log::debug!("Ring communication not supported on {path} ({err}). Falling back to standard IO.");
+                        log::debug!(
+                            "Ring communication not supported on {path} ({err}). Falling back to standard IO."
+                        );
                         Box::new(df)
                     }
                 }

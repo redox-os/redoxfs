@@ -1,6 +1,6 @@
 use std::{env, process};
 
-use humansize::{format_size, BINARY, DECIMAL};
+use humansize::{BINARY, DECIMAL, format_size};
 use redoxfs::{BlockAddr, BlockMeta, Disk, DiskFile, FileSystem};
 use uuid::Uuid;
 

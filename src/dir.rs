@@ -1,6 +1,6 @@
 use core::{mem, ops, slice, str};
 
-use crate::{BlockLevel, BlockTrait, Node, TreePtr, BLOCK_SIZE, DIR_ENTRY_MAX_LENGTH};
+use crate::{BLOCK_SIZE, BlockLevel, BlockTrait, DIR_ENTRY_MAX_LENGTH, Node, TreePtr};
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]

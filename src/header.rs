@@ -3,9 +3,9 @@ use core::{fmt, mem, slice};
 use endian_num::Le;
 
 use aes::Aes128;
-use xts_mode::{get_tweak_default, Xts128};
+use xts_mode::{Xts128, get_tweak_default};
 
-use crate::{AllocList, BlockPtr, KeySlot, ReleaseList, Tree, BLOCK_SIZE, SIGNATURE, VERSION};
+use crate::{AllocList, BLOCK_SIZE, BlockPtr, KeySlot, ReleaseList, SIGNATURE, Tree, VERSION};
 
 pub const HEADER_RING: u64 = 256;
 
@@ -231,7 +231,9 @@ fn header_hash_test() {
     assert_eq!(header.hash.to_ne(), 0xe81ffcb86026ff96);
     assert_eq!(
         header.encrypted_hash,
-        [0x96, 0xff, 0x26, 0x60, 0xb8, 0xfc, 0x1f, 0xe8, 0, 0, 0, 0, 0, 0, 0, 0]
+        [
+            0x96, 0xff, 0x26, 0x60, 0xb8, 0xfc, 0x1f, 0xe8, 0, 0, 0, 0, 0, 0, 0, 0
+        ]
     );
 }
 

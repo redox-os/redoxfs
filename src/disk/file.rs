@@ -3,10 +3,10 @@ use std::io::{Seek, SeekFrom};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
-use syscall::error::{Error, Result, EIO};
+use syscall::error::{EIO, Error, Result};
 
-use crate::disk::Disk;
 use crate::BLOCK_SIZE;
+use crate::disk::Disk;
 
 pub struct DiskFile {
     pub file: File,
