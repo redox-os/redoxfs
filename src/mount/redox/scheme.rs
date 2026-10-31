@@ -25,6 +25,10 @@ use syscall::flag::{
     O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY, StdFsCallKind,
 };
 use syscall::schemev2::NewFdFlags;
+use syscall::CapRights;
+use syscall::FobtainFdFlags;
+use syscall::FsCall;
+use syscall::MunmapFlags;
 
 use redox_path::RedoxPath;
 
@@ -1135,7 +1139,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         self.fs.tx(|tx| file.funmap(fmaps, offset, size, tx))
     }
 
-    fn on_close(&mut self, id: usize) {
+    fn on_close(&mut self, id: usize, _pid: usize) {
         // println!("Close {}", id);
         let Some(file) = self.handles.remove(&id) else {
             return;
@@ -1245,8 +1249,9 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         &mut self,
         id: usize,
         kind: StdFsCallKind,
-        _payload: &mut [u8],
+        payload: &mut [u8],
         metadata: StdFsCallMeta,
+        _cap_rights: CapRights,
         ctx: &CallerCtx,
     ) -> Result<usize> {
         match kind {
