@@ -441,10 +441,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.handles.insert(id, handle);
 
-        Ok(OpenResult::ThisScheme {
-            number: id,
-            flags: NewFdFlags::POSITIONED,
-        })
+        Ok(OpenResult::this_scheme(id, NewFdFlags::POSITIONED))
     }
 
     fn open_external(&mut self, redox_path: RedoxPath<'_>, flags: usize) -> Result<OpenResult> {
@@ -457,10 +454,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let handle = Handle::ResourceExternal((path, PhantomData));
         self.handles.insert(id, handle);
-        Ok(OpenResult::ThisScheme {
-            number: id,
-            flags: NewFdFlags::POSITIONED,
-        })
+        Ok(OpenResult::this_scheme(id, NewFdFlags::POSITIONED))
     }
 
     fn unlink_internal(
