@@ -1179,15 +1179,15 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         let parent_resource = Handle::get_resource(self.handles.get(&sendfd_request.id()))?;
 
-        let mut new_fd = usize::MAX;
+        let mut other_scheme_fd = usize::MAX;
         if let Err(e) = sendfd_request.obtain_fd(
             &self.socket,
             FobtainFdFlags::empty(),
-            std::slice::from_mut(&mut new_fd),
+            std::slice::from_mut(&mut other_scheme_fd),
         ) {
             return Err(e);
         }
-        let other_scheme_fd = Fd::new(new_fd);
+        let other_scheme_fd = Fd::new(other_scheme_fd);
 
         let parent_resource_ptr = parent_resource.node_ptr();
 
@@ -1198,7 +1198,6 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         if !parent_node.data().permission(uid, gid, Node::MODE_WRITE) {
             return Err(Error::new(EACCES));
         }
-        let parent_path = parent_resource.path();
 
         let mut url_buf = [0u8; redox_path::PATH_MAX];
         let url_len = other_scheme_fd.fpath(&mut url_buf)?;
@@ -1209,7 +1208,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
             return Err(Error::new(EINVAL));
         };
 
-        let (resource, node_id) = {
+        let node_id = {
             let stat = other_scheme_fd.stat()?;
             let mode_type = stat.st_mode as u16 & Node::MODE_TYPE;
 
@@ -1240,33 +1239,11 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
                 Ok(node_ptr)
             })?;
 
-            let file_path = format!("{parent_path}/{last_part}");
-            let node_id = node_ptr.id();
-
-            (
-                FileResource::new(file_path, Some(parent_resource_ptr), node_ptr, flags, uid),
-                node_id,
-            )
+            node_ptr.id()
         };
 
-        let node_ptr = (&resource as &'_ dyn Resource<D>).node_ptr();
-        {
-            let fmap_info = self
-                .fmap
-                .entry(node_ptr.id())
-                .or_insert_with(FileMmapInfo::new);
-            if !fmap_info.in_use() {
-                // Notify filesystem of open
-                self.fs.tx(|tx| tx.on_open_node(node_ptr))?;
-            }
-            fmap_info.open_fds += 1;
-        }
-
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.handles
-            .insert(id, Handle::ResourceFile((resource, PhantomData)));
         self.other_scheme_fd_map.insert(node_id, other_scheme_fd);
-        Ok(new_fd)
+        Ok(0)
     }
 
     fn call(
