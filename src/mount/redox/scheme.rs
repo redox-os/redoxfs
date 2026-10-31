@@ -13,7 +13,6 @@ use redox_path::RedoxStr;
 use redox_scheme::{CallerCtx, OpenResult, SendFdRequest, Socket, scheme::SchemeSync};
 use smallvec::SmallVec;
 use syscall::FobtainFdFlags;
-use syscall::FsCall;
 use syscall::MunmapFlags;
 use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
 use syscall::dirent::DirentBuf;
@@ -201,17 +200,6 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         Err(Error::new(ELOOP))
     }
 
-    fn handle_connect(&mut self, id: usize, payload: &mut [u8]) -> Result<usize> {
-        let resource = Handle::get_resource(self.handles.get(&id))?;
-        let inode_id = resource.node_ptr().id();
-        let target_fd = self
-            .other_scheme_fd_map
-            .get(&inode_id)
-            .ok_or(Error::new(EBADF))?;
-        let len = libredox::call::get_socket_token(target_fd.raw(), payload)?;
-        return Ok(len);
-    }
-
     fn open(
         &mut self,
         url: RedoxReference<'_>,
@@ -344,6 +332,13 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         return Err(Error::new(EACCES));
                     }
 
+                    if node.data().is_sock()
+                        && flags & O_STAT != O_STAT
+                        && !node.data().permission(uid, gid, Node::MODE_WRITE)
+                    {
+                        return Err(Error::new(EACCES));
+                    }
+
                     if flags & O_TRUNC == O_TRUNC {
                         if !node.data().permission(uid, gid, Node::MODE_WRITE) {
                             // println!("file not writable {:o}", node.data().mode);
@@ -354,6 +349,12 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         self.fs.tx(|tx| {
                             tx.truncate_node(node_ptr, 0, mtime.as_secs(), mtime.subsec_nanos())
                         })?;
+                    }
+
+                    if flags & O_STAT != O_STAT
+                        && let Some(fd) = self.other_scheme_fd_map.get(&node.id())
+                    {
+                        return Ok(OpenResult::OtherScheme { fd: fd.dup(b"")? });
                     }
 
                     Handle::ResourceFile((
@@ -1244,22 +1245,6 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         self.other_scheme_fd_map.insert(node_id, other_scheme_fd);
         Ok(0)
-    }
-
-    fn call(
-        &mut self,
-        id: usize,
-        payload: &mut [u8],
-        metadata: &[u64],
-        _ctx: &CallerCtx,
-    ) -> Result<usize> {
-        let Some(verb) = FsCall::try_from_raw(metadata[0] as usize) else {
-            return Err(Error::new(EINVAL));
-        };
-        match verb {
-            FsCall::Connect => self.handle_connect(id, payload),
-            _ => Err(Error::new(EOPNOTSUPP)),
-        }
     }
 
     fn std_fs_call(
