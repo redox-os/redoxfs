@@ -8,15 +8,15 @@ use core::{
     ops::{Deref, DerefMut},
 };
 use syscall::error::{
-    Error, Result, EEXIST, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, ERANGE,
+    EEXIST, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, ERANGE, Error, Result,
 };
 
 use crate::{
+    ALLOC_GC_THRESHOLD, ALLOC_LIST_ENTRIES, AllocEntry, AllocList, Allocator, BlockAddr, BlockData,
+    BlockLevel, BlockMeta, BlockPtr, BlockTrait, DIR_ENTRY_MAX_LENGTH, DirEntry, DirList, Disk,
+    FileSystem, HEADER_RING, Header, Node, NodeFlags, NodeLevel, NodeLevelData, RecordRaw,
+    ReleaseList, TreeData, TreePtr,
     htree::{self, HTreeHash, HTreeNode, HTreePtr},
-    AllocEntry, AllocList, Allocator, BlockAddr, BlockData, BlockLevel, BlockMeta, BlockPtr,
-    BlockTrait, DirEntry, DirList, Disk, FileSystem, Header, Node, NodeFlags, NodeLevel,
-    NodeLevelData, RecordRaw, ReleaseList, TreeData, TreePtr, ALLOC_GC_THRESHOLD,
-    ALLOC_LIST_ENTRIES, DIR_ENTRY_MAX_LENGTH, HEADER_RING,
 };
 
 pub(crate) fn level_data(node: &TreeData<Node>) -> Result<&NodeLevelData> {
@@ -156,7 +156,7 @@ impl<'a, D: Disk> Transaction<'a, D> {
         ptr: BlockPtr<T>,
     ) -> bool {
         if !ptr.is_null() {
-            self.deallocate(ctx, ptr.addr());
+            unsafe { self.deallocate(ctx, ptr.addr()) };
             true
         } else {
             false
@@ -302,8 +302,8 @@ impl<'a, D: Disk> Transaction<'a, D> {
         }
 
         // Update header to next generation
-        let gen = self.header.update(self.fs.cipher_opt.as_ref());
-        let gen_block = gen % HEADER_RING;
+        let generation = self.header.update(self.fs.cipher_opt.as_ref());
+        let gen_block = generation % HEADER_RING;
 
         // Write header
         let count = unsafe {

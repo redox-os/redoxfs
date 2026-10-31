@@ -1,7 +1,7 @@
 use core::{fmt, mem, ops, slice};
 use endian_num::Le;
 
-use crate::{BlockLevel, BlockList, BlockPtr, BlockTrait, RecordRaw, BLOCK_SIZE, RECORD_LEVEL};
+use crate::{BLOCK_SIZE, BlockLevel, BlockList, BlockPtr, BlockTrait, RECORD_LEVEL, RecordRaw};
 
 bitflags::bitflags! {
     pub struct NodeFlags: u32 {

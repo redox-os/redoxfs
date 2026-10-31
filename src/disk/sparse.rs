@@ -1,10 +1,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use syscall::error::{Error, Result, EIO};
+use syscall::error::{EIO, Error, Result};
 
-use crate::disk::Disk;
 use crate::BLOCK_SIZE;
+use crate::disk::Disk;
 
 macro_rules! try_disk {
     ($expr:expr) => {
@@ -25,11 +25,13 @@ pub struct DiskSparse {
 
 impl DiskSparse {
     pub fn create<P: AsRef<Path>>(path: P, max_size: u64) -> Result<DiskSparse> {
-        let file = try_disk!(OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .open(path));
+        let file = try_disk!(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(path)
+        );
         Ok(DiskSparse { file, max_size })
     }
 }

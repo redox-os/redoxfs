@@ -1,8 +1,8 @@
 use std::io::{Read, Seek, SeekFrom, Write};
-use syscall::error::{Error, Result, EIO};
+use syscall::error::{EIO, Error, Result};
 
-use crate::disk::Disk;
 use crate::BLOCK_SIZE;
+use crate::disk::Disk;
 
 macro_rules! try_disk {
     ($expr:expr) => {

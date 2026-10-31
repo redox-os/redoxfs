@@ -1,6 +1,6 @@
 use redox_scheme::{
-    scheme::{SchemeState, SchemeSync},
     RequestKind, Response, SignalBehavior, Socket,
+    scheme::{SchemeState, SchemeSync},
 };
 use std::io;
 use std::path::Path;

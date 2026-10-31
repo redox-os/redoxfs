@@ -6,7 +6,7 @@ use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, process};
 
-use redoxfs::{clone, DiskFile, FileSystem};
+use redoxfs::{DiskFile, FileSystem, clone};
 use uuid::Uuid;
 
 fn main() {

@@ -3,14 +3,14 @@ use alloc::{
     collections::{BTreeMap, VecDeque},
     vec,
 };
-use syscall::error::{Error, Result, EKEYREJECTED, ENOENT, ENOKEY};
-use xts_mode::{get_tweak_default, Xts128};
+use syscall::error::{EKEYREJECTED, ENOENT, ENOKEY, Error, Result};
+use xts_mode::{Xts128, get_tweak_default};
 
 #[cfg(feature = "std")]
 use crate::{AllocEntry, AllocList, BlockData, BlockTrait, Key, KeySlot, Node, Salt, TreeList};
 use crate::{
-    Allocator, BlockAddr, BlockLevel, BlockMeta, Disk, Header, Transaction, BLOCK_SIZE,
-    HEADER_RING, RECORD_SIZE,
+    Allocator, BLOCK_SIZE, BlockAddr, BlockLevel, BlockMeta, Disk, HEADER_RING, Header,
+    RECORD_SIZE, Transaction,
 };
 
 fn compress_cache() -> Vec<u8> {
@@ -283,12 +283,14 @@ impl<D: Disk> FileSystem<D> {
                 if count < 0 {
                     for i in 0..-count {
                         //TODO: replace assert with error?
-                        let addr = BlockAddr::new(index + i as u64, BlockMeta::default());
+                        let addr =
+                            unsafe { BlockAddr::new(index + i as u64, BlockMeta::default()) };
                         assert_eq!(self.allocator.allocate_exact(addr), Some(addr));
                     }
                 } else {
                     for i in 0..count {
-                        let addr = BlockAddr::new(index + i as u64, BlockMeta::default());
+                        let addr =
+                            unsafe { BlockAddr::new(index + i as u64, BlockMeta::default()) };
                         self.allocator.deallocate(addr);
                     }
                 }

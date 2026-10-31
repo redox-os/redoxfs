@@ -10,26 +10,25 @@ use libredox::Fd;
 use redox_path::RedoxReference;
 use redox_path::RedoxScheme;
 use redox_path::RedoxStr;
-use redox_scheme::{scheme::SchemeSync, CallerCtx, OpenResult, SendFdRequest, Socket};
+use redox_scheme::{CallerCtx, OpenResult, SendFdRequest, Socket, scheme::SchemeSync};
 use smallvec::SmallVec;
+use syscall::FobtainFdFlags;
+use syscall::MunmapFlags;
 use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
 use syscall::dirent::DirentBuf;
 use syscall::error::{
-    Error, Result, EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR,
-    ENOTEMPTY, EOPNOTSUPP, EPERM, EXDEV,
+    EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR, ENOTEMPTY,
+    EOPNOTSUPP, EPERM, EXDEV, Error, Result,
 };
 use syscall::flag::{
-    EventFlags, MapFlags, StdFsCallKind, O_ACCMODE, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW,
-    O_RDONLY, O_RDWR, O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY,
+    EventFlags, MapFlags, O_ACCMODE, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_RDONLY, O_RDWR,
+    O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY, StdFsCallKind,
 };
 use syscall::schemev2::NewFdFlags;
-use syscall::FobtainFdFlags;
-use syscall::FsCall;
-use syscall::MunmapFlags;
 
 use redox_path::RedoxPath;
 
-use crate::{Disk, FileSystem, Node, Transaction, TreeData, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, Disk, FileSystem, Node, Transaction, TreeData, TreePtr};
 
 use super::resource::{DirResource, Entry, FileMmapInfo, FileResource, Resource};
 
@@ -201,17 +200,6 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         Err(Error::new(ELOOP))
     }
 
-    fn handle_connect(&mut self, id: usize, payload: &mut [u8]) -> Result<usize> {
-        let resource = Handle::get_resource(self.handles.get(&id))?;
-        let inode_id = resource.node_ptr().id();
-        let target_fd = self
-            .other_scheme_fd_map
-            .get(&inode_id)
-            .ok_or(Error::new(EBADF))?;
-        let len = libredox::call::get_socket_token(target_fd.raw(), payload)?;
-        return Ok(len);
-    }
-
     fn open(
         &mut self,
         url: RedoxReference<'_>,
@@ -344,6 +332,13 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         return Err(Error::new(EACCES));
                     }
 
+                    if node.data().is_sock()
+                        && flags & O_STAT != O_STAT
+                        && !node.data().permission(uid, gid, Node::MODE_WRITE)
+                    {
+                        return Err(Error::new(EACCES));
+                    }
+
                     if flags & O_TRUNC == O_TRUNC {
                         if !node.data().permission(uid, gid, Node::MODE_WRITE) {
                             // println!("file not writable {:o}", node.data().mode);
@@ -354,6 +349,12 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         self.fs.tx(|tx| {
                             tx.truncate_node(node_ptr, 0, mtime.as_secs(), mtime.subsec_nanos())
                         })?;
+                    }
+
+                    if flags & O_STAT != O_STAT
+                        && let Some(fd) = self.other_scheme_fd_map.get(&node.id())
+                    {
+                        return Ok(OpenResult::OtherScheme { fd: fd.dup(b"")? });
                     }
 
                     Handle::ResourceFile((
@@ -1179,15 +1180,15 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         let parent_resource = Handle::get_resource(self.handles.get(&sendfd_request.id()))?;
 
-        let mut new_fd = usize::MAX;
+        let mut other_scheme_fd = usize::MAX;
         if let Err(e) = sendfd_request.obtain_fd(
             &self.socket,
             FobtainFdFlags::empty(),
-            std::slice::from_mut(&mut new_fd),
+            std::slice::from_mut(&mut other_scheme_fd),
         ) {
             return Err(e);
         }
-        let other_scheme_fd = Fd::new(new_fd);
+        let other_scheme_fd = Fd::new(other_scheme_fd);
 
         let parent_resource_ptr = parent_resource.node_ptr();
 
@@ -1198,7 +1199,6 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         if !parent_node.data().permission(uid, gid, Node::MODE_WRITE) {
             return Err(Error::new(EACCES));
         }
-        let parent_path = parent_resource.path();
 
         let mut url_buf = [0u8; redox_path::PATH_MAX];
         let url_len = other_scheme_fd.fpath(&mut url_buf)?;
@@ -1209,7 +1209,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
             return Err(Error::new(EINVAL));
         };
 
-        let (resource, node_id) = {
+        let node_id = {
             let stat = other_scheme_fd.stat()?;
             let mode_type = stat.st_mode as u16 & Node::MODE_TYPE;
 
@@ -1240,49 +1240,11 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
                 Ok(node_ptr)
             })?;
 
-            let file_path = format!("{parent_path}/{last_part}");
-            let node_id = node_ptr.id();
-
-            (
-                FileResource::new(file_path, Some(parent_resource_ptr), node_ptr, flags, uid),
-                node_id,
-            )
+            node_ptr.id()
         };
 
-        let node_ptr = (&resource as &'_ dyn Resource<D>).node_ptr();
-        {
-            let fmap_info = self
-                .fmap
-                .entry(node_ptr.id())
-                .or_insert_with(FileMmapInfo::new);
-            if !fmap_info.in_use() {
-                // Notify filesystem of open
-                self.fs.tx(|tx| tx.on_open_node(node_ptr))?;
-            }
-            fmap_info.open_fds += 1;
-        }
-
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.handles
-            .insert(id, Handle::ResourceFile((resource, PhantomData)));
         self.other_scheme_fd_map.insert(node_id, other_scheme_fd);
-        Ok(new_fd)
-    }
-
-    fn call(
-        &mut self,
-        id: usize,
-        payload: &mut [u8],
-        metadata: &[u64],
-        _ctx: &CallerCtx,
-    ) -> Result<usize> {
-        let Some(verb) = FsCall::try_from_raw(metadata[0] as usize) else {
-            return Err(Error::new(EINVAL));
-        };
-        match verb {
-            FsCall::Connect => self.handle_connect(id, payload),
-            _ => Err(Error::new(EOPNOTSUPP)),
-        }
+        Ok(0)
     }
 
     fn std_fs_call(

@@ -12,7 +12,7 @@ use self::fuser::TimeOrNow;
 use crate::mount::fuse::TimeOrNow::Now;
 use crate::mount::fuse::TimeOrNow::SpecificTime;
 
-use crate::{filesystem, Disk, Node, TreeData, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, Disk, Node, TreeData, TreePtr, filesystem};
 
 use self::fuser::{
     FileAttr, FileType, Filesystem, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty,

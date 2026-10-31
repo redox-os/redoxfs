@@ -2,10 +2,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::{fmt, mem, ops, slice};
 use endian_num::Le;
-use syscall::error::{Error, Result, EEXIST, EIO};
+use syscall::error::{EEXIST, EIO, Error, Result};
 
 use crate::{
-    BlockLevel, BlockPtr, BlockRaw, BlockTrait, DirEntry, DirList, BLOCK_SIZE, RECORD_LEVEL,
+    BLOCK_SIZE, BlockLevel, BlockPtr, BlockRaw, BlockTrait, DirEntry, DirList, RECORD_LEVEL,
 };
 
 pub const HTREE_IDX_ENTRIES: usize = BLOCK_SIZE as usize / mem::size_of::<HTreePtr<BlockRaw>>();
@@ -56,11 +56,7 @@ impl HTreeHash {
         if other == default {
             return *self;
         }
-        if *self > other {
-            *self
-        } else {
-            other
-        }
+        if *self > other { *self } else { other }
     }
 
     pub fn find_max(dir_list: &DirList) -> Option<HTreeHash> {
@@ -104,7 +100,7 @@ impl<T> HTreePtr<T> {
     pub unsafe fn cast<U>(self) -> HTreePtr<U> {
         HTreePtr {
             htree_hash: self.htree_hash,
-            ptr: self.ptr.cast(),
+            ptr: unsafe { self.ptr.cast() },
         }
     }
 }
@@ -360,8 +356,8 @@ pub fn add_dir_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alloc::string::ToString;
     use crate::TreePtr;
+    use crate::alloc::string::ToString;
     use alloc::format;
     use alloc::string::String;
 

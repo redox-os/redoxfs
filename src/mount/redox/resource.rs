@@ -7,14 +7,14 @@ use range_tree::RangeTree;
 
 use syscall::data::{Stat, TimeSpec};
 use syscall::dirent::{DirEntry, DirentBuf, DirentKind};
-use syscall::error::{Error, Result, EBADF, EINVAL, EISDIR, ENOTDIR, EPERM};
+use syscall::error::{EBADF, EINVAL, EISDIR, ENOTDIR, EPERM, Error, Result};
 use syscall::flag::{
-    MapFlags, F_GETFL, F_SETFL, MODE_PERM, O_ACCMODE, O_APPEND, O_RDONLY, O_RDWR, O_WRONLY,
+    F_GETFL, F_SETFL, MODE_PERM, MapFlags, O_ACCMODE, O_APPEND, O_RDONLY, O_RDWR, O_WRONLY,
     PROT_READ, PROT_WRITE,
 };
 use syscall::{EBADFD, ENOENT, PAGE_SIZE};
 
-use crate::{Disk, Node, Transaction, TreePtr, BLOCK_SIZE};
+use crate::{BLOCK_SIZE, Disk, Node, Transaction, TreePtr};
 
 pub type Fmaps = BTreeMap<u32, FileMmapInfo>;
 
@@ -364,19 +364,19 @@ impl Fmap {
         // Memory provided to fmap must be page aligned and sized
         let aligned_size = unaligned_size.next_multiple_of(syscall::PAGE_SIZE);
 
-        let address = base.add(offset as usize);
+        let address = unsafe { base.add(offset as usize) };
         //println!("ADDR {:p} {:p}", base, address);
 
         // Read buffer from disk
         let atime = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
 
-        let buf = slice::from_raw_parts_mut(address, unaligned_size);
+        let buf = unsafe { slice::from_raw_parts_mut(address, unaligned_size) };
 
         let count = match tx.read_node(node_ptr, offset, buf, atime.as_secs(), atime.subsec_nanos())
         {
             Ok(ok) => ok,
             Err(err) => {
-                let _ = libredox::call::munmap(address.cast(), aligned_size);
+                let _ = unsafe { libredox::call::munmap(address.cast(), aligned_size) };
                 return Err(err);
             }
         };
