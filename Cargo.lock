@@ -262,7 +262,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "libredox"
 version = "0.2.1"
-source = "git+https://gitlab.redox-os.org/Ibuki.O/libredox.git?branch=fdtype#9bfd1401a3bcf4368584e0710ef67aaa7eea3769"
+source = "git+https://gitlab.redox-os.org/Ibuki.O/libredox.git?branch=fdtype#ee9bde5b6772cfbd6397ef9a1ad5eec19759cfec"
 dependencies = [
  "bitflags",
  "libc",
@@ -466,7 +466,7 @@ dependencies = [
 [[package]]
 name = "redox_syscall"
 version = "0.10.1"
-source = "git+https://gitlab.redox-os.org/Ibuki.O/kernel.git?branch=fdtype#e262414a1f905e91e1946cb92780f955c19d43df"
+source = "git+https://gitlab.redox-os.org/Ibuki.O/kernel.git?branch=fdtype#4cbe40b8686941c1d79189c132999cda7e63f76b"
 dependencies = [
  "bitflags",
 ]

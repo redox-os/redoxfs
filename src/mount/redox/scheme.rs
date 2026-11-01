@@ -12,9 +12,10 @@ use redox_path::RedoxScheme;
 use redox_path::RedoxStr;
 use redox_scheme::{CallerCtx, OpenResult, SendFdRequest, Socket, scheme::SchemeSync};
 use smallvec::SmallVec;
+use syscall::CapRights;
 use syscall::FobtainFdFlags;
 use syscall::MunmapFlags;
-use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
+use syscall::data::{Stat, StatVfs, TimeSpec};
 use syscall::dirent::DirentBuf;
 use syscall::error::{
     EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR, ENOTEMPTY,
@@ -25,7 +26,6 @@ use syscall::flag::{
     O_STAT, O_SYMLINK, O_TRUNC, O_WRONLY, StdFsCallKind,
 };
 use syscall::schemev2::NewFdFlags;
-use syscall::CapRights;
 
 use redox_path::RedoxPath;
 
@@ -882,6 +882,34 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.handles.insert(id, Handle::SchemeRoot);
         Ok(id)
+    }
+
+    fn stdfscall_rights_table(&mut self) -> &'static [CapRights] {
+        use StdFsCallKind::*;
+        use libredox::protocol::rights::StdFsRights;
+        static TABLE: [CapRights; StdFsCallKind::max() as usize + 1] = {
+            let mut table = [CapRights::empty(); StdFsCallKind::max() as usize + 1];
+
+            table[Fchmod as usize] = StdFsRights::CAP_FCHMOD.into_cap_rights();
+            table[Fchown as usize] = StdFsRights::CAP_FCHOWN.into_cap_rights();
+            table[Getdents as usize] = StdFsRights::CAP_GETDENTS.into_cap_rights();
+            table[Fstat as usize] = StdFsRights::CAP_FSTAT.into_cap_rights();
+            table[Fstatvfs as usize] = StdFsRights::CAP_FSTATVFS.into_cap_rights();
+            table[Fsync as usize] = StdFsRights::CAP_FSYNC.into_cap_rights();
+            table[Ftruncate as usize] = StdFsRights::CAP_FTRUNCATE.into_cap_rights();
+            table[Futimens as usize] = StdFsRights::CAP_FUTIMENS.into_cap_rights();
+            table[Unlinkat as usize] = StdFsRights::CAP_UNLINKAT.into_cap_rights();
+            table[Relpathat as usize] = StdFsRights::CAP_RELPATHAT.into_cap_rights();
+            table[Lock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[Unlock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[GetLock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[Frenameat as usize] = StdFsRights::CAP_RENAMEAT.into_cap_rights();
+            table[Flinkat as usize] = StdFsRights::CAP_FLINKAT.into_cap_rights();
+
+            table
+        };
+
+        &TABLE
     }
 
     fn openat(
