@@ -26,9 +26,6 @@ use syscall::flag::{
 };
 use syscall::schemev2::NewFdFlags;
 use syscall::CapRights;
-use syscall::FobtainFdFlags;
-use syscall::FsCall;
-use syscall::MunmapFlags;
 
 use redox_path::RedoxPath;
 
@@ -358,7 +355,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                     if flags & O_STAT != O_STAT
                         && let Some(fd) = self.other_scheme_fd_map.get(&node.id())
                     {
-                        return Ok(OpenResult::OtherScheme { fd: fd.dup(b"")? });
+                        return Ok(OpenResult::other_scheme(fd.dup(b"")?));
                     }
 
                     Handle::ResourceFile((
@@ -955,7 +952,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         self.fs.tx(|tx| file.fchmod(mode, tx))
     }
 
-    fn fchown(&mut self, id: usize, new_uid: u32, new_gid: u32, _ctx: &CallerCtx) -> Result<()> {
+    fn fchown(&mut self, id: usize, new_uid: u32, new_gid: u32, ctx: &CallerCtx) -> Result<()> {
+        if ctx.uid != 0 {
+            return Err(Error::new(EPERM));
+        }
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
         self.fs.tx(|tx| file.fchown(new_uid, new_gid, tx))
     }
@@ -1245,28 +1245,6 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         self.other_scheme_fd_map.insert(node_id, other_scheme_fd);
         Ok(0)
-    }
-
-    fn std_fs_call(
-        &mut self,
-        id: usize,
-        kind: StdFsCallKind,
-        payload: &mut [u8],
-        metadata: StdFsCallMeta,
-        _cap_rights: CapRights,
-        ctx: &CallerCtx,
-    ) -> Result<usize> {
-        match kind {
-            StdFsCallKind::Fchown => {
-                let (new_uid, new_gid) = (metadata.arg1 as u32, metadata.arg2 >> 32 as u32);
-                let (_pid, uid, gid) = get_uid_gid_from_pid(&self.proc_creds_capability, ctx.pid)?;
-                if uid != 0 && (uid != ctx.uid || gid != ctx.gid) {
-                    return Err(Error::new(EPERM));
-                }
-                self.fchown(id, new_uid, new_gid as u32, ctx).map(|_| 0)
-            }
-            _ => Err(Error::new(EOPNOTSUPP)),
-        }
     }
 
     fn inode(&self, id: usize) -> Result<usize> {

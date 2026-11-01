@@ -448,7 +448,7 @@ dependencies = [
 [[package]]
 name = "redox-scheme"
 version = "0.12.1"
-source = "git+https://gitlab.redox-os.org/Ibuki.O/redox-scheme.git?branch=fdtype#acc6080c5f6d8c3d7252c7f37dba6b3c19878d82"
+source = "git+https://gitlab.redox-os.org/Ibuki.O/redox-scheme.git?branch=fdtype#2fd253a7a55894dbecfe1fc82e95a9aa44e0d755"
 dependencies = [
  "libredox",
  "redox_syscall 0.10.1",
