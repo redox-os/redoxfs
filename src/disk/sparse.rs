@@ -1,3 +1,4 @@
+use spin::Mutex;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -32,24 +33,30 @@ impl DiskSparse {
                 .create(true)
                 .open(path)
         );
-        Ok(DiskSparse { file, max_size })
+        Ok(DiskSparse {
+            file: file,
+            max_size,
+        })
     }
 }
 
-impl Disk for DiskSparse {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
-        try_disk!(self.file.seek(SeekFrom::Start(block * BLOCK_SIZE)));
-        let count = try_disk!(self.file.read(buffer));
+impl Disk for Mutex<DiskSparse> {
+    unsafe fn read_at(&self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+        let mut me = self.lock();
+        try_disk!(me.file.seek(SeekFrom::Start(block * BLOCK_SIZE)));
+        let count = try_disk!(me.file.read(buffer));
         Ok(count)
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
-        try_disk!(self.file.seek(SeekFrom::Start(block * BLOCK_SIZE)));
-        let count = try_disk!(self.file.write(buffer));
+    unsafe fn write_at(&self, block: u64, buffer: &[u8]) -> Result<usize> {
+        let mut me = self.lock();
+
+        try_disk!(me.file.seek(SeekFrom::Start(block * BLOCK_SIZE)));
+        let count = try_disk!(me.file.write(buffer));
         Ok(count)
     }
 
-    fn size(&mut self) -> Result<u64> {
-        Ok(self.max_size)
+    fn size(&self) -> Result<u64> {
+        Ok(self.lock().max_size)
     }
 }

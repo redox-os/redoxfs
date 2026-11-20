@@ -1,3 +1,5 @@
+use core::unimplemented;
+use spin::Mutex;
 use std::collections::HashMap;
 use std::os::fd::IntoRawFd;
 use std::ptr::NonNull;
@@ -266,23 +268,26 @@ impl DiskRing {
     }
 }
 
-impl Disk for DiskRing {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
-        self.disk_op(
+impl Disk for Mutex<DiskRing> {
+    unsafe fn read_at(&self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+        let mut me = self.lock();
+        let sectors_per_block = me.sectors_per_block;
+        me.disk_op(
             DiskOpKind::Read,
-            core::iter::once((block * self.sectors_per_block, buffer)),
+            core::iter::once((block * sectors_per_block, buffer)),
             |_buf, _cmd_buf| {},
             |buf, cmd_buf| buf.copy_from_slice(cmd_buf),
         )
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+    unsafe fn write_at(&self, block: u64, buffer: &[u8]) -> Result<usize> {
         unsafe { self.write_at_batched(&[(block, buffer)]) }
     }
 
-    unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
-        let sectors_per_block = self.sectors_per_block;
-        self.disk_op(
+    unsafe fn write_at_batched(&self, batch: &[(u64, &[u8])]) -> Result<usize> {
+        let mut me = self.lock();
+        let sectors_per_block = me.sectors_per_block;
+        me.disk_op(
             DiskOpKind::Write,
             batch
                 .iter()
@@ -292,8 +297,8 @@ impl Disk for DiskRing {
         )
     }
 
-    fn size(&mut self) -> Result<u64> {
-        Ok(self.disk_size)
+    fn size(&self) -> Result<u64> {
+        Ok(self.lock().disk_size)
     }
 }
 

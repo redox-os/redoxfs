@@ -1,6 +1,7 @@
 extern crate redoxfs;
 extern crate uuid;
 
+use spin::Mutex;
 use std::io::Read;
 use std::{env, fs, io, process, time};
 
@@ -40,7 +41,7 @@ fn main() {
     };
 
     let disk = match DiskFile::open(&disk_path) {
-        Ok(disk) => disk,
+        Ok(disk) => Mutex::new(disk),
         Err(err) => {
             eprintln!("redoxfs-mkfs: failed to open image {}: {}", disk_path, err);
             process::exit(1);

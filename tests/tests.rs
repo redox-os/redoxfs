@@ -1,5 +1,6 @@
 use core::panic::AssertUnwindSafe;
 use redoxfs::{DirEntry, DiskMemory, DiskSparse, FileSystem, Node, TreePtr, unmount_path};
+use spin::Mutex;
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::catch_unwind;
@@ -21,7 +22,7 @@ where
     let disk_path = format!("image{}.bin", IMAGE_SEQ.fetch_add(1, Relaxed));
 
     {
-        let disk = DiskSparse::create(dbg!(&disk_path), 1024 * 1024 * 1024).unwrap();
+        let disk = Mutex::new(DiskSparse::create(dbg!(&disk_path), 1024 * 1024 * 1024).unwrap());
         let ctime = dbg!(time::SystemTime::now().duration_since(time::UNIX_EPOCH)).unwrap();
         FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos()).unwrap();
     }
@@ -301,7 +302,7 @@ fn mmap() {
 // start to see degraded performance due to this.
 #[test]
 fn many_create_write_list_find_read_delete() {
-    let disk = DiskMemory::new(1024 * 1024 * 1024);
+    let disk = Mutex::new(DiskMemory::new(1024 * 1024 * 1024));
     let ctime = time::SystemTime::now()
         .duration_since(time::UNIX_EPOCH)
         .unwrap();
@@ -436,7 +437,7 @@ fn many_write_read_delete_mounted() {
 
 #[test]
 fn rename_no_replace() {
-    let disk = DiskMemory::new(1024 * 1024 * 1024);
+    let disk = Mutex::new(DiskMemory::new(1024 * 1024 * 1024));
     let mut fs = FileSystem::create(disk, None, 0, 0)
         .expect("Creating in memory file system should succeed");
 
@@ -533,7 +534,7 @@ fn rename_no_replace() {
 
 #[test]
 fn rename_works() {
-    let disk = DiskMemory::new(1024 * 1024 * 1024);
+    let disk = Mutex::new(DiskMemory::new(1024 * 1024 * 1024));
     let mut fs = FileSystem::create(disk, None, 0, 0)
         .expect("Creating in memory file system should succeed");
 

@@ -1,3 +1,5 @@
+use spin::Mutex;
+
 use syscall::error::{EIO, Error, Result};
 
 use crate::BLOCK_SIZE;
@@ -15,28 +17,32 @@ impl DiskMemory {
     }
 }
 
-impl Disk for DiskMemory {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+impl Disk for Mutex<DiskMemory> {
+    unsafe fn read_at(&self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+        let me = self.lock();
+
         let offset = (block * BLOCK_SIZE) as usize;
         let end = offset + buffer.len();
-        if end > self.data.len() {
+        if end > me.data.len() {
             return Err(Error::new(EIO));
         }
-        buffer.copy_from_slice(&self.data[offset..end]);
+        buffer.copy_from_slice(&me.data[offset..end]);
         Ok(buffer.len())
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+    unsafe fn write_at(&self, block: u64, buffer: &[u8]) -> Result<usize> {
+        let mut me = self.lock();
+
         let offset = (block * BLOCK_SIZE) as usize;
         let end = offset + buffer.len();
-        if end > self.data.len() {
+        if end > me.data.len() {
             return Err(Error::new(EIO));
         }
-        self.data[offset..end].copy_from_slice(buffer);
+        me.data[offset..end].copy_from_slice(buffer);
         Ok(buffer.len())
     }
 
-    fn size(&mut self) -> Result<u64> {
-        Ok(self.data.len() as u64)
+    fn size(&self) -> Result<u64> {
+        Ok(self.lock().data.len() as u64)
     }
 }

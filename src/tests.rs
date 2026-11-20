@@ -4,6 +4,8 @@ use crate::{
     htree::{HTREE_IDX_ENTRIES, HTreeHash, HTreeNode, HTreePtr},
     transaction::{FsCtx, level_data, level_data_mut},
 };
+use core::panic;
+use spin::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::Relaxed;
 use std::{fs, time};
@@ -13,12 +15,12 @@ static IMAGE_SEQ: AtomicUsize = AtomicUsize::new(0);
 fn with_redoxfs<T, F>(callback: F) -> T
 where
     T: Send + Sync + 'static,
-    F: FnOnce(FileSystem<DiskSparse>) -> T + Send + Sync + 'static,
+    F: FnOnce(FileSystem<Mutex<DiskSparse>>) -> T + Send + Sync + 'static,
 {
     let disk_path = format!("image{}.bin", IMAGE_SEQ.fetch_add(1, Relaxed));
 
     let res = {
-        let disk = DiskSparse::create(dbg!(&disk_path), 1024 * 1024 * 1024).unwrap();
+        let disk = Mutex::new(DiskSparse::create(dbg!(&disk_path), 1024 * 1024 * 1024).unwrap());
 
         let ctime = dbg!(time::SystemTime::now().duration_since(time::UNIX_EPOCH)).unwrap();
         let fs = FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos()).unwrap();
@@ -143,8 +145,8 @@ fn empty_dir() {
 /// algorithms used to change the H-tree state.
 fn create_minimal_l2_htree(
     child1_name: &str,
-    mut fs: FileSystem<DiskSparse>,
-) -> (FileSystem<DiskSparse>, TreePtr<Node>) {
+    mut fs: FileSystem<Mutex<DiskSparse>>,
+) -> (FileSystem<Mutex<DiskSparse>>, TreePtr<Node>) {
     let parent_ptr = TreePtr::<Node>::root();
     let child_ptr = fs
         .tx(|tx| {
@@ -573,7 +575,7 @@ fn split_htree_level0_to_level1() {
                         "Failed to remove file {name} with hash {:?} error {:?}",
                         HTreeHash::from_name(&name),
                         e
-                    )
+                    );
                 });
             }
             Ok(())

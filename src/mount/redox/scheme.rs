@@ -1,3 +1,4 @@
+use core::unreachable;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::mem;
