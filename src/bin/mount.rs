@@ -1,9 +1,3 @@
-extern crate libc;
-extern crate redoxfs;
-#[cfg(target_os = "redox")]
-extern crate syscall;
-extern crate uuid;
-
 use std::env;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -17,7 +11,7 @@ use std::{mem::MaybeUninit, ptr::addr_of_mut, sync::atomic::Ordering};
 
 #[cfg(target_os = "redox")]
 use redoxfs::ring::DiskRing;
-use redoxfs::{Disk, DiskCache, DiskFile, FileSystem, mount};
+use redoxfs::{DiskCache, DiskFile, DynDisk, FileSystem, mount};
 use termion::input::TermRead;
 use uuid::Uuid;
 
@@ -145,7 +139,7 @@ fn filesystem_by_path(
     path: &str,
     block_opt: Option<u64>,
     log_errors: bool,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<DiskCache<DynDisk>>)> {
     log::debug!("opening {}", path);
     let attempts = 10;
     for attempt in 0..=attempts {
@@ -172,20 +166,22 @@ fn filesystem_by_path(
         };
 
         #[cfg(target_os = "redox")]
-        let disk: Box<dyn Disk> = match DiskFile::open(path) {
+        let disk = match DiskFile::open(path) {
             Ok(mut df) => {
+                use redoxfs::Disk;
+
                 let disk_size = df.size().unwrap_or(0);
                 match libredox::call::dup(df.file.as_raw_fd() as usize, b"uring") {
                     Ok(ring_fd) => {
                         let ring_fd = libredox::Fd::new(ring_fd);
-                        Box::new(DiskRing::from_fd(ring_fd, df, disk_size).unwrap())
+                        DynDisk::DiskRing(DiskRing::from_fd(ring_fd, df, disk_size).unwrap())
                     }
 
                     Err(err) => {
                         log::debug!(
                             "Ring communication not supported on {path} ({err}). Falling back to standard IO."
                         );
-                        Box::new(df)
+                        DynDisk::DiskFile(df)
                     }
                 }
             }
@@ -197,8 +193,8 @@ fn filesystem_by_path(
             }
         };
         #[cfg(not(target_os = "redox"))]
-        let disk: Box<dyn Disk> = match DiskFile::open(path) {
-            Ok(disk) => Box::new(disk),
+        let disk = match DiskFile::open(path) {
+            Ok(disk) => DynDisk::DiskFile(disk),
             Err(err) => {
                 if log_errors {
                     log::error!("failed to open image {}: {}", path, err);
@@ -208,7 +204,12 @@ fn filesystem_by_path(
         };
 
         let disk = DiskCache::new(disk);
-        match redoxfs::FileSystem::open(disk, password_opt.as_deref(), block_opt, true) {
+        match pollster::block_on(redoxfs::FileSystem::open(
+            disk,
+            password_opt.as_deref(),
+            block_opt,
+            true,
+        )) {
             Ok(filesystem) => {
                 log::debug!(
                     "opened filesystem on {} with uuid {}",
@@ -240,7 +241,7 @@ fn filesystem_by_path(
 fn filesystem_by_uuid(
     _uuid: &Uuid,
     _block_opt: Option<u64>,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<DiskCache<DynDisk>>)> {
     None
 }
 
@@ -248,7 +249,7 @@ fn filesystem_by_uuid(
 fn filesystem_by_uuid(
     uuid: &Uuid,
     block_opt: Option<u64>,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<DiskCache<DynDisk>>)> {
     use std::fs;
 
     use redox_path::RedoxPath;

@@ -33,7 +33,7 @@ pub struct FileSystem<D: Disk> {
 
 impl<D: Disk> FileSystem<D> {
     /// Open a file system on a disk
-    pub fn open(
+    pub async fn open(
         mut disk: D,
         password_opt: Option<&[u8]>,
         block_opt: Option<u64>,
@@ -41,7 +41,9 @@ impl<D: Disk> FileSystem<D> {
     ) -> Result<Self> {
         for ring_block in block_opt.map_or(0..65536, |x| x..x + 1) {
             let mut header = Header::default();
-            unsafe { disk.read_at(ring_block, &mut header)? };
+            unsafe {
+                disk.read_at(ring_block, &mut header).await?;
+            }
 
             // Skip invalid headers
             if !header.valid() {
@@ -51,7 +53,7 @@ impl<D: Disk> FileSystem<D> {
             let block = ring_block - (header.generation() % HEADER_RING);
             for i in 0..HEADER_RING {
                 let mut other_header = Header::default();
-                unsafe { disk.read_at(block + i, &mut other_header)? };
+                unsafe { disk.read_at(block + i, &mut other_header).await? };
 
                 // Skip invalid headers
                 if !other_header.valid() {
@@ -97,10 +99,10 @@ impl<D: Disk> FileSystem<D> {
                 node_usages: BTreeMap::new(),
             };
 
-            unsafe { fs.reset_allocator()? };
+            unsafe { fs.reset_allocator().await? };
 
             if cleanup {
-                fs.cleanup()?
+                fs.cleanup().await?
             }
 
             return Ok(fs);
@@ -111,20 +113,20 @@ impl<D: Disk> FileSystem<D> {
 
     /// Create a file system on a disk
     #[cfg(feature = "std")]
-    pub fn create(
+    pub async fn create(
         disk: D,
         password_opt: Option<&[u8]>,
         ctime: u64,
         ctime_nsec: u32,
     ) -> Result<Self> {
-        Self::create_reserved(disk, password_opt, &[], ctime, ctime_nsec)
+        Self::create_reserved(disk, password_opt, &[], ctime, ctime_nsec).await
     }
 
     /// Create a file system on a disk, with reserved data at the beginning
     /// Reserved data will be zero padded up to the nearest block
     /// We need to pass ctime and ctime_nsec in order to initialize the unix timestamps
     #[cfg(feature = "std")]
-    pub fn create_reserved(
+    pub async fn create_reserved(
         mut disk: D,
         password_opt: Option<&[u8]>,
         reserved: &[u8],
@@ -150,7 +152,7 @@ impl<D: Disk> FileSystem<D> {
             }
 
             unsafe {
-                disk.write_at(block as u64, &data)?;
+                disk.write_at(block as u64, &data).await?;
             }
         }
 
@@ -181,7 +183,7 @@ impl<D: Disk> FileSystem<D> {
         };
 
         // Write header generation zero
-        let count = unsafe { fs.disk.write_at(fs.block, &fs.header)? };
+        let count = unsafe { fs.disk.write_at(fs.block, &fs.header).await? };
         if count != core::mem::size_of_val(&fs.header) {
             // Wrote wrong number of bytes
             #[cfg(feature = "log")]
@@ -190,7 +192,7 @@ impl<D: Disk> FileSystem<D> {
         }
 
         // Set tree and alloc pointers and write header generation one
-        fs.tx(|tx| unsafe {
+        fs.tx(async |tx| unsafe {
             let tree = BlockData::new(
                 BlockAddr::new(HEADER_RING + 1, BlockMeta::default()),
                 TreeList::empty(BlockLevel::default()).unwrap(),
@@ -209,40 +211,45 @@ impl<D: Disk> FileSystem<D> {
             tx.header_changed = true;
 
             Ok(())
-        })?;
+        })
+        .await?;
 
         unsafe {
-            fs.reset_allocator()?;
+            fs.reset_allocator().await?;
         }
 
-        fs.tx(|tx| unsafe {
+        fs.tx(async |tx| unsafe {
             let mut root = BlockData::new(
                 BlockAddr::new(HEADER_RING + 3, BlockMeta::default()),
                 Node::new(Node::MODE_DIR | 0o755, 0, 0, ctime, ctime_nsec),
             );
             root.data_mut().set_links(1);
             let root_ptr = tx.write_block(root)?;
-            assert_eq!(tx.insert_tree(root_ptr)?.id(), 1);
+            assert_eq!(tx.insert_tree(root_ptr).await?.id(), 1);
             Ok(())
-        })?;
+        })
+        .await?;
 
-        fs.cleanup()?;
+        fs.cleanup().await?;
 
         Ok(fs)
     }
 
     /// Release unused nodes and squash allocation log, happens on mount (with cleanup) and unmount
-    pub fn cleanup(&mut self) -> Result<()> {
+    pub async fn cleanup(&mut self) -> Result<()> {
         let mut tx = Transaction::new(self);
-        tx.release_unused_nodes()?;
-        tx.commit(true)
+        tx.release_unused_nodes().await?;
+        tx.commit(true).await
     }
 
     /// start a filesystem transaction, required for making any changes
-    pub fn tx<F: FnOnce(&mut Transaction<D>) -> Result<T>, T>(&mut self, f: F) -> Result<T> {
+    pub async fn tx<F: AsyncFnOnce(&mut Transaction<D>) -> Result<T>, T>(
+        &mut self,
+        f: F,
+    ) -> Result<T> {
         let mut tx = Transaction::new(self);
-        let t = f(&mut tx)?;
-        tx.commit(false)?;
+        let t = f(&mut tx).await?;
+        tx.commit(false).await?;
         Ok(t)
     }
 
@@ -259,22 +266,23 @@ impl<D: Disk> FileSystem<D> {
     ///
     /// # Safety
     /// Unsafe, it must only be called when opening the filesystem
-    unsafe fn reset_allocator(&mut self) -> Result<()> {
+    async unsafe fn reset_allocator(&mut self) -> Result<()> {
         self.allocator = Allocator::default();
 
         // To avoid having to update all prior alloc blocks, there is only a previous pointer
         // This means we need to roll back all allocations. Currently we do this by reading the
         // alloc log into a buffer to reverse it.
         let mut allocs = VecDeque::new();
-        self.tx(|tx| {
+        self.tx(async |tx| {
             let mut alloc_ptr = tx.header.alloc;
             while !alloc_ptr.is_null() {
-                let alloc = tx.read_block(alloc_ptr)?;
+                let alloc = tx.read_block(alloc_ptr).await?;
                 alloc_ptr = alloc.data().prev;
                 allocs.push_front(alloc);
             }
             Ok(())
-        })?;
+        })
+        .await?;
 
         for alloc in allocs {
             for entry in alloc.data().entries.iter() {

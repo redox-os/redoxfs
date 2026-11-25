@@ -1,6 +1,3 @@
-extern crate redoxfs;
-extern crate uuid;
-
 use std::io::Read;
 use std::{env, fs, io, process, time};
 
@@ -93,13 +90,13 @@ fn main() {
     let ctime = time::SystemTime::now()
         .duration_since(time::UNIX_EPOCH)
         .unwrap();
-    match FileSystem::create_reserved(
+    match pollster::block_on(FileSystem::create_reserved(
         disk,
         password_opt.as_ref().map(|x| x.as_bytes()),
         &bootloader,
         ctime.as_secs(),
         ctime.subsec_nanos(),
-    ) {
+    )) {
         Ok(filesystem) => {
             let uuid = Uuid::from_bytes(filesystem.header.uuid());
             eprintln!(

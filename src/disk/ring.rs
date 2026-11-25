@@ -1,3 +1,4 @@
+use core::unimplemented;
 use std::collections::HashMap;
 use std::os::fd::IntoRawFd;
 use std::ptr::NonNull;
@@ -61,6 +62,8 @@ pub struct DiskRing {
     ring_fd: Fd,
     pipe: Pipe,
 }
+
+unsafe impl Send for DiskRing {}
 
 impl DiskRing {
     pub fn from_fd(ring_fd: Fd, df: DiskFile, disk_size: u64) -> Result<Self> {
@@ -164,7 +167,7 @@ impl DiskRing {
         })
     }
 
-    fn disk_op<'a, B, I, P, C>(
+    async fn disk_op<'a, B, I, P, C>(
         &'a mut self,
         opcode: DiskOpKind,
         batch: B,
@@ -267,20 +270,21 @@ impl DiskRing {
 }
 
 impl Disk for DiskRing {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+    async unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
         self.disk_op(
             DiskOpKind::Read,
             core::iter::once((block * self.sectors_per_block, buffer)),
             |_buf, _cmd_buf| {},
             |buf, cmd_buf| buf.copy_from_slice(cmd_buf),
         )
+        .await
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
-        unsafe { self.write_at_batched(&[(block, buffer)]) }
+    async unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+        unsafe { self.write_at_batched(&[(block, buffer)]).await }
     }
 
-    unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
+    async unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
         let sectors_per_block = self.sectors_per_block;
         self.disk_op(
             DiskOpKind::Write,
@@ -290,6 +294,7 @@ impl Disk for DiskRing {
             |buf, cmd_buf| cmd_buf.copy_from_slice(buf),
             |_buf, _cmd_buf| {},
         )
+        .await
     }
 
     fn size(&mut self) -> Result<u64> {

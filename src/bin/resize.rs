@@ -4,7 +4,7 @@ use humansize::{BINARY, DECIMAL, format_size};
 use redoxfs::{BlockAddr, BlockMeta, Disk, DiskFile, FileSystem};
 use uuid::Uuid;
 
-fn resize<D: Disk>(fs: &mut FileSystem<D>, size_arg: String) -> Result<(), String> {
+async fn resize<D: Disk>(fs: &mut FileSystem<D>, size_arg: String) -> Result<(), String> {
     let disk_size = fs
         .disk
         .size()
@@ -14,10 +14,10 @@ fn resize<D: Disk>(fs: &mut FileSystem<D>, size_arg: String) -> Result<(), Strin
     //TODO: better error management
     let mut last_free = None;
     let mut last_end = 0;
-    fs.tx(|tx| {
+    fs.tx(async |tx| {
         let mut alloc_ptr = tx.header.alloc;
         while !alloc_ptr.is_null() {
-            let alloc = tx.read_block(alloc_ptr)?;
+            let alloc = tx.read_block(alloc_ptr).await?;
             alloc_ptr = alloc.data().prev;
             for entry in alloc.data().entries.iter() {
                 let count = entry.count();
@@ -33,6 +33,7 @@ fn resize<D: Disk>(fs: &mut FileSystem<D>, size_arg: String) -> Result<(), Strin
         }
         Ok(())
     })
+    .await
     .map_err(|err| format!("failed to read alloc log: {}", err))?;
 
     let old_size = fs.header.size();
@@ -121,16 +122,17 @@ fn resize<D: Disk>(fs: &mut FileSystem<D>, size_arg: String) -> Result<(), Strin
         }
     }
 
-    fs.tx(|tx| {
+    fs.tx(async |tx| {
         // Update header
         tx.header.size = new_size.into();
         tx.header_changed = true;
 
         // Sync with squash
-        tx.sync(true)?;
+        tx.sync(true).await?;
 
         Ok(())
     })
+    .await
     .map_err(|err| format!("transaction failed: {}", err))
 }
 
@@ -160,7 +162,7 @@ fn main() {
         }
     };
 
-    let mut fs = match FileSystem::open(disk, None, None, true) {
+    let mut fs = match pollster::block_on(FileSystem::open(disk, None, None, true)) {
         Ok(fs) => fs,
         Err(err) => {
             eprintln!(
@@ -171,7 +173,7 @@ fn main() {
         }
     };
 
-    match resize(&mut fs, size_arg) {
+    match pollster::block_on(resize(&mut fs, size_arg)) {
         Ok(()) => {}
         Err(err) => {
             eprintln!(
