@@ -1,0 +1,11 @@
+[package]
+name = "mkfs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+redoxfs.workspace = true
+pollster.workspace = true
+termion.workspace = true
+env_logger.workspace = true
+uuid.workspace = true

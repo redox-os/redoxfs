@@ -1,0 +1,60 @@
+[package]
+name = "redoxfs"
+edition = "2024"
+description = "The Redox Filesystem"
+repository = "https://gitlab.redox-os.org/redox-os/redoxfs"
+version = "0.9.1"
+license-file = "LICENSE"
+readme = "README.md"
+authors = ["Jeremy Soller <jackpot51@gmail.com>"]
+
+[dependencies]
+pollster.workspace = true
+redox_syscall.workspace = true
+aes = { version = "0.8", default-features = false }
+argon2 = { version = "0.4", default-features = false, features = ["alloc"] }
+base64ct = { version = "1", default-features = false }
+bitflags = "2"
+endian-num = "0.1"
+getrandom = { version = "0.4", optional = true }
+log = { workspace = true, optional = true }
+lz4_flex = { version = "0.11", default-features = false, features = [
+    "checked-decode",
+] }
+seahash = { version = "4.1.0", default-features = false }
+smallvec = { version = "1.15.2", optional = true }
+trait-variant = "0.1.3"
+xts-mode = { version = "0.5", default-features = false }
+zerocopy = "0.8.55"
+uuid.workspace = true
+
+[features]
+default = ["std", "log", "fuse"]
+fuse = ["fuser", "std"]
+std = [
+    "getrandom",
+    "libredox",
+    "uuid/v4",
+    "redox_syscall/std",
+    "redox-scheme",
+    "smallvec",
+]
+
+[target.'cfg(not(target_os = "redox"))'.dependencies]
+fuser = { version = "0.16", optional = true }
+
+[target.'cfg(target_os = "redox")'.dependencies]
+redox-rings = { git = "https://gitlab.redox-os.org/redox-os/redox-rings.git", features = [
+    "userspace",
+    "sync",
+] }
+libredox = { version = "0.1.20", optional = true }
+redox-path = "0.4.1"
+redox-scheme = { version = "0.12", optional = true }
+redox-buffer-pool = { git = "https://gitlab.redox-os.org/redox-os/redox-buffer-pool.git" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[dev-dependencies]
+assert_cmd = "2.0.17"

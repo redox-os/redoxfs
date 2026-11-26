@@ -1,0 +1,12 @@
+[package]
+name = "resize"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+redoxfs.workspace = true
+pollster.workspace = true
+uuid.workspace = true
+humansize.workspace = true
+parse-size = "1.1.0"
+env_logger.workspace = true
