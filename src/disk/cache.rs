@@ -42,7 +42,7 @@ impl<T: Disk> DiskCache<T> {
 }
 
 impl<T: Disk> Disk for DiskCache<T> {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+    async unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
         // println!("Cache read at {}", block);
 
         let mut read = 0;
@@ -63,7 +63,7 @@ impl<T: Disk> Disk for DiskCache<T> {
         }
 
         if failed {
-            unsafe { self.inner.read_at(block, buffer)? };
+            unsafe { self.inner.read_at(block, buffer).await? };
 
             read = 0;
             for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {
@@ -82,11 +82,11 @@ impl<T: Disk> Disk for DiskCache<T> {
         Ok(read)
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+    async unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
         //TODO: Write only blocks that have changed
         // println!("Cache write at {}", block);
 
-        unsafe { self.inner.write_at(block, buffer)? };
+        unsafe { self.inner.write_at(block, buffer).await? };
 
         let mut written = 0;
         for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {
@@ -104,12 +104,12 @@ impl<T: Disk> Disk for DiskCache<T> {
         Ok(written)
     }
 
-    unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
+    async unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
         //TODO: Write only blocks that have changed
         // println!("Cache write at {}", block);
 
         unsafe {
-            self.inner.write_at_batched(batch)?;
+            self.inner.write_at_batched(batch).await?;
         }
 
         let mut written = 0;
