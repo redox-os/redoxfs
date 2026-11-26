@@ -1,0 +1,10 @@
+[package]
+name = "ar"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+redoxfs.workspace = true
+pollster.workspace = true
+uuid.workspace = true
+env_logger.workspace = true
