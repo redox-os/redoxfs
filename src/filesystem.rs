@@ -34,7 +34,7 @@ pub struct FileSystem<D: Disk> {
 impl<D: Disk> FileSystem<D> {
     /// Open a file system on a disk
     pub fn open(
-        mut disk: D,
+        disk: D,
         password_opt: Option<&[u8]>,
         block_opt: Option<u64>,
         cleanup: bool,
@@ -125,7 +125,7 @@ impl<D: Disk> FileSystem<D> {
     /// We need to pass ctime and ctime_nsec in order to initialize the unix timestamps
     #[cfg(feature = "std")]
     pub fn create_reserved(
-        mut disk: D,
+        disk: D,
         password_opt: Option<&[u8]>,
         reserved: &[u8],
         ctime: u64,

@@ -1,3 +1,4 @@
+use spin::Mutex;
 use std::{env, process};
 
 use humansize::{BINARY, DECIMAL, format_size};
@@ -150,7 +151,7 @@ fn main() {
     let size_arg = args.next().unwrap_or_default();
 
     let disk = match DiskFile::open(&disk_path) {
-        Ok(disk) => disk,
+        Ok(disk) => Mutex::new(disk),
         Err(err) => {
             eprintln!(
                 "redoxfs-resize: failed to open disk image {}: {}",

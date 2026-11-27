@@ -53,12 +53,18 @@ getrandom = { version = "0.4", optional = true }
 humansize = { version = "2", optional = true }
 libc = "0.2"
 log = { version = "0.4.14", default-features = false, optional = true }
-lz4_flex = { version = "0.11", default-features = false, features = ["checked-decode"] }
+lz4_flex = { version = "0.11", default-features = false, features = [
+    "checked-decode",
+] }
 parse-size = { version = "1", optional = true }
 range-tree = { version = "0.1.1", optional = true }
 redox_syscall = "0.9.5"
 seahash = { version = "4.1.0", default-features = false }
 smallvec = { version = "1.15.2", optional = true }
+spin = { version = "0.12.3", default-features = false, features = [
+    "mutex",
+    "spin_mutex",
+] }
 termion = { version = "4", optional = true }
 uuid = { version = "1.4", default-features = false }
 xts-mode = { version = "0.5", default-features = false }
@@ -66,10 +72,7 @@ zerocopy = "0.8.55"
 
 [features]
 default = ["std", "log", "fuse"]
-fuse = [
-    "fuser",
-    "std",
-]
+fuse = ["fuser", "std"]
 std = [
     "env_logger",
     "getrandom",
@@ -88,7 +91,10 @@ std = [
 fuser = { version = "0.16", optional = true }
 
 [target.'cfg(target_os = "redox")'.dependencies]
-redox-rings = { git = "https://gitlab.redox-os.org/redox-os/redox-rings.git", features = ["userspace", "sync"] }
+redox-rings = { git = "https://gitlab.redox-os.org/redox-os/redox-rings.git", features = [
+    "userspace",
+    "sync",
+] }
 libredox = { version = "0.1.20", optional = true }
 redox-path = "0.4.1"
 redox-scheme = { version = "0.12", optional = true }

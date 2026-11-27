@@ -1,3 +1,4 @@
+use spin::Mutex;
 use std::io::{Read, Seek, SeekFrom, Write};
 use syscall::error::{EIO, Error, Result};
 
@@ -18,21 +19,24 @@ macro_rules! try_disk {
 
 pub struct DiskIo<T>(pub T);
 
-impl<T: Read + Write + Seek> Disk for DiskIo<T> {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
-        try_disk!(self.0.seek(SeekFrom::Start(block * BLOCK_SIZE)));
-        let count = try_disk!(self.0.read(buffer));
+impl<T: Read + Write + Seek> Disk for Mutex<DiskIo<T>> {
+    unsafe fn read_at(&self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+        let mut me = self.lock();
+        try_disk!(me.0.seek(SeekFrom::Start(block * BLOCK_SIZE)));
+        let count = try_disk!(me.0.read(buffer));
         Ok(count)
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
-        try_disk!(self.0.seek(SeekFrom::Start(block * BLOCK_SIZE)));
-        let count = try_disk!(self.0.write(buffer));
+    unsafe fn write_at(&self, block: u64, buffer: &[u8]) -> Result<usize> {
+        let mut me = self.lock();
+
+        try_disk!(me.0.seek(SeekFrom::Start(block * BLOCK_SIZE)));
+        let count = try_disk!(me.0.write(buffer));
         Ok(count)
     }
 
-    fn size(&mut self) -> Result<u64> {
-        let size = try_disk!(self.0.seek(SeekFrom::End(0)));
+    fn size(&self) -> Result<u64> {
+        let size = try_disk!(self.lock().0.seek(SeekFrom::End(0)));
         Ok(size)
     }
 }

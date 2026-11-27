@@ -12,6 +12,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::io::{FromRawFd, RawFd};
 use std::process;
 
+use spin::Mutex;
 #[cfg(target_os = "redox")]
 use std::{mem::MaybeUninit, ptr::addr_of_mut, sync::atomic::Ordering};
 
@@ -145,7 +146,7 @@ fn filesystem_by_path(
     path: &str,
     block_opt: Option<u64>,
     log_errors: bool,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<Mutex<DiskCache<Box<dyn Disk>>>>)> {
     log::debug!("opening {}", path);
     let attempts = 10;
     for attempt in 0..=attempts {
@@ -172,13 +173,16 @@ fn filesystem_by_path(
         };
 
         #[cfg(target_os = "redox")]
-        let disk: Box<dyn Disk> = match DiskFile::open(path) {
-            Ok(mut df) => {
+        let disk: Box<dyn Disk> = match DiskFile::open(path).map(|e| Mutex::new(e)) {
+            Ok(df) => {
                 let disk_size = df.size().unwrap_or(0);
-                match libredox::call::dup(df.file.as_raw_fd() as usize, b"uring") {
+                let fd = df.lock().file.as_raw_fd() as usize;
+                match libredox::call::dup(fd, b"uring") {
                     Ok(ring_fd) => {
                         let ring_fd = libredox::Fd::new(ring_fd);
-                        Box::new(DiskRing::from_fd(ring_fd, df, disk_size).unwrap())
+                        Box::new(Mutex::new(
+                            DiskRing::from_fd(ring_fd, df.into_inner(), disk_size).unwrap(),
+                        ))
                     }
 
                     Err(err) => {
@@ -198,7 +202,7 @@ fn filesystem_by_path(
         };
         #[cfg(not(target_os = "redox"))]
         let disk: Box<dyn Disk> = match DiskFile::open(path) {
-            Ok(disk) => Box::new(disk),
+            Ok(disk) => Box::new(Mutex::new(disk)),
             Err(err) => {
                 if log_errors {
                     log::error!("failed to open image {}: {}", path, err);
@@ -207,7 +211,7 @@ fn filesystem_by_path(
             }
         };
 
-        let disk = DiskCache::new(disk);
+        let disk = Mutex::new(DiskCache::new(disk));
         match redoxfs::FileSystem::open(disk, password_opt.as_deref(), block_opt, true) {
             Ok(filesystem) => {
                 log::debug!(
@@ -240,7 +244,7 @@ fn filesystem_by_path(
 fn filesystem_by_uuid(
     _uuid: &Uuid,
     _block_opt: Option<u64>,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<Mutex<DiskCache<Box<dyn Disk>>>>)> {
     None
 }
 
@@ -248,7 +252,7 @@ fn filesystem_by_uuid(
 fn filesystem_by_uuid(
     uuid: &Uuid,
     block_opt: Option<u64>,
-) -> Option<(String, FileSystem<DiskCache<Box<dyn Disk>>>)> {
+) -> Option<(String, FileSystem<Mutex<DiskCache<Box<dyn Disk>>>>)> {
     use std::fs;
 
     use redox_path::RedoxPath;

@@ -2,6 +2,7 @@ extern crate redoxfs;
 extern crate syscall;
 extern crate uuid;
 
+use spin::Mutex;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, process};
@@ -39,7 +40,7 @@ fn main() {
         .open(&disk_path_old)
         .map(DiskFile::from)
     {
-        Ok(disk) => disk,
+        Ok(disk) => Mutex::new(disk),
         Err(err) => {
             println!(
                 "redoxfs-clone: failed to open old disk image {}: {}",
@@ -61,7 +62,7 @@ fn main() {
     };
 
     let disk = match DiskFile::open(&disk_path) {
-        Ok(disk) => disk,
+        Ok(disk) => Mutex::new(disk),
         Err(err) => {
             println!(
                 "redoxfs-clone: failed to open new disk image {}: {}",

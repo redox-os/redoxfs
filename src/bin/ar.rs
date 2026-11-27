@@ -2,6 +2,7 @@ extern crate redoxfs;
 extern crate syscall;
 extern crate uuid;
 
+use spin::Mutex;
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, process};
@@ -33,7 +34,7 @@ fn main() {
     let bootloader_path_opt = args.next();
 
     let disk = match DiskFile::open(&disk_path) {
-        Ok(disk) => disk,
+        Ok(disk) => Mutex::new(disk),
         Err(err) => {
             println!("redoxfs-ar: failed to open image {}: {}", disk_path, err);
             process::exit(1);
@@ -80,7 +81,7 @@ fn main() {
                 }
             };
 
-            if let Err(err) = fs.disk.file.set_len(size) {
+            if let Err(err) = fs.disk.lock().file.set_len(size) {
                 println!(
                     "redoxfs-ar: failed to truncate {} to {}: {}",
                     disk_path, size, err

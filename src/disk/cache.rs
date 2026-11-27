@@ -1,3 +1,4 @@
+use spin::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::{cmp, ptr};
 use syscall::error::Result;
@@ -41,9 +42,10 @@ impl<T: Disk> DiskCache<T> {
     }
 }
 
-impl<T: Disk> Disk for DiskCache<T> {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+impl<T: Disk> Disk for Mutex<DiskCache<T>> {
+    unsafe fn read_at(&self, block: u64, buffer: &mut [u8]) -> Result<usize> {
         // println!("Cache read at {}", block);
+        let mut me = self.lock();
 
         let mut read = 0;
         let mut failed = false;
@@ -54,7 +56,7 @@ impl<T: Disk> Disk for DiskCache<T> {
             let buffer_j = cmp::min(buffer_i + BLOCK_SIZE as usize, buffer.len());
             let buffer_slice = &mut buffer[buffer_i..buffer_j];
 
-            if let Some(cache_buf) = self.cache.get_mut(&block_i) {
+            if let Some(cache_buf) = me.cache.get_mut(&block_i) {
                 read += copy_memory(cache_buf, buffer_slice);
             } else {
                 failed = true;
@@ -63,7 +65,7 @@ impl<T: Disk> Disk for DiskCache<T> {
         }
 
         if failed {
-            unsafe { self.inner.read_at(block, buffer)? };
+            unsafe { me.inner.read_at(block, buffer)? };
 
             read = 0;
             for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {
@@ -75,18 +77,19 @@ impl<T: Disk> Disk for DiskCache<T> {
 
                 let mut cache_buf = [0; BLOCK_SIZE as usize];
                 read += copy_memory(buffer_slice, &mut cache_buf);
-                self.insert(block_i, cache_buf);
+                me.insert(block_i, cache_buf);
             }
         }
 
         Ok(read)
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+    unsafe fn write_at(&self, block: u64, buffer: &[u8]) -> Result<usize> {
         //TODO: Write only blocks that have changed
         // println!("Cache write at {}", block);
 
-        unsafe { self.inner.write_at(block, buffer)? };
+        let mut me = self.lock();
+        unsafe { me.inner.write_at(block, buffer)? };
 
         let mut written = 0;
         for i in 0..buffer.len().div_ceil(BLOCK_SIZE as usize) {
@@ -98,18 +101,19 @@ impl<T: Disk> Disk for DiskCache<T> {
 
             let mut cache_buf = [0; BLOCK_SIZE as usize];
             written += copy_memory(buffer_slice, &mut cache_buf);
-            self.insert(block_i, cache_buf);
+            me.insert(block_i, cache_buf);
         }
 
         Ok(written)
     }
 
-    unsafe fn write_at_batched(&mut self, batch: &[(u64, &[u8])]) -> Result<usize> {
+    unsafe fn write_at_batched(&self, batch: &[(u64, &[u8])]) -> Result<usize> {
         //TODO: Write only blocks that have changed
         // println!("Cache write at {}", block);
 
+        let mut me = self.lock();
         unsafe {
-            self.inner.write_at_batched(batch)?;
+            me.inner.write_at_batched(batch)?;
         }
 
         let mut written = 0;
@@ -123,13 +127,13 @@ impl<T: Disk> Disk for DiskCache<T> {
 
                 let mut cache_buf = [0; BLOCK_SIZE as usize];
                 written += copy_memory(buffer_slice, &mut cache_buf);
-                self.insert(block_i, cache_buf);
+                me.insert(block_i, cache_buf);
             }
         }
         Ok(written)
     }
 
-    fn size(&mut self) -> Result<u64> {
-        self.inner.size()
+    fn size(&self) -> Result<u64> {
+        self.lock().inner.size().into()
     }
 }
