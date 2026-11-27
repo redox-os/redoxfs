@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use libredox::{Fd, flag};
 use redox_buffer_pool::{AllocationStrategy, NoHandle};
 use redox_rings::op::{DiskOpCqe, DiskOpKind, DiskOpSqe};
-use redox_rings::raw::RingPushError;
+use redox_rings::raw::{RingPopError, RingPushError};
 use redox_rings::sync::{BlockingConsumer, BlockingProducer, FutexWaitResult, WaitNotify};
 use syscall::CallFlags;
 use syscall::EIO;
@@ -18,6 +18,11 @@ use super::Disk;
 use crate::{BLOCK_SIZE, DiskFile};
 
 const POOL_SIZE: u32 = 4 * 1024 * 1024; // 4 MiB pool
+
+const READ_DEADLINE: Option<TimeSpec> = Some(TimeSpec {
+    tv_sec: 20,
+    tv_nsec: 0,
+});
 
 type BufferPool = redox_buffer_pool::BufferPool<'static, u32, NoHandle, ()>;
 type BufferSlice<'pool> = redox_buffer_pool::BufferSlice<'pool, u32, NoHandle, ()>;
@@ -238,8 +243,12 @@ impl DiskRing {
                         if !notified {
                             notify_on_tail(&mut notified, &mut self.sq);
                         }
-                        match self.cq.pop(None) {
+                        match self.cq.pop(READ_DEADLINE.as_ref()) {
                             Ok(cqe) => process_cqe(cqe, &mut pending),
+                            Err(RingPopError::Empty) => {
+                                log::error!("ring pop timed out");
+                                return Err(Error::new(EIO));
+                            }
                             Err(_) => return Err(Error::new(EIO)),
                         }
                     }
@@ -256,8 +265,12 @@ impl DiskRing {
         }
 
         while !pending.is_empty() {
-            match self.cq.pop(None) {
+            match self.cq.pop(READ_DEADLINE.as_ref()) {
                 Ok(cqe) => process_cqe(cqe, &mut pending),
+                Err(RingPopError::Empty) => {
+                    log::error!("ring pop timed out");
+                    return Err(Error::new(EIO));
+                }
                 Err(_) => return Err(Error::new(EIO)),
             }
         }
