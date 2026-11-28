@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::os::fd::IntoRawFd;
 use std::ptr::NonNull;
 
+use libc::O_NONBLOCK;
 use libredox::{Fd, flag};
 use redox_buffer_pool::{AllocationStrategy, NoHandle};
 use redox_rings::op::{DiskOpCqe, DiskOpKind, DiskOpSqe};
@@ -18,11 +19,6 @@ use super::Disk;
 use crate::{BLOCK_SIZE, DiskFile};
 
 const POOL_SIZE: u32 = 4 * 1024 * 1024; // 4 MiB pool
-
-const READ_DEADLINE: Option<TimeSpec> = Some(TimeSpec {
-    tv_sec: 20,
-    tv_nsec: 0,
-});
 
 type BufferPool = redox_buffer_pool::BufferPool<'static, u32, NoHandle, ()>;
 type BufferSlice<'pool> = redox_buffer_pool::BufferSlice<'pool, u32, NoHandle, ()>;
@@ -133,7 +129,7 @@ impl DiskRing {
         let (sq_shm_fd, cq_shm_fd, pipe) = (
             Fd::new(fd_buf[0]),
             Fd::new(fd_buf[1]),
-            Fd::new(fd_buf[2]).openat("write", 0, 0)?,
+            Fd::new(fd_buf[2]).openat("write", O_NONBLOCK, 0)?,
         );
 
         let sq =
@@ -214,10 +210,7 @@ impl DiskRing {
                 if !notified {
                     notify_on_tail(&mut notified, &mut self.sq);
                 }
-                match self.cq.pop(None) {
-                    Ok(cqe) => process_cqe(cqe, &mut pending),
-                    Err(_) => return Err(Error::new(EIO)),
-                }
+                process_cqe(pop_cqe(&mut self.cq, &self.pipe)?, &mut pending);
             };
 
             prepare(&chunk, &mut buf);
@@ -243,14 +236,7 @@ impl DiskRing {
                         if !notified {
                             notify_on_tail(&mut notified, &mut self.sq);
                         }
-                        match self.cq.pop(READ_DEADLINE.as_ref()) {
-                            Ok(cqe) => process_cqe(cqe, &mut pending),
-                            Err(RingPopError::Empty) => {
-                                log::error!("ring pop timed out");
-                                return Err(Error::new(EIO));
-                            }
-                            Err(_) => return Err(Error::new(EIO)),
-                        }
+                        process_cqe(pop_cqe(&mut self.cq, &self.pipe)?, &mut pending);
                     }
                     Err(RingPushError::Broken(_)) => return Err(Error::new(EIO)),
                 }
@@ -265,17 +251,28 @@ impl DiskRing {
         }
 
         while !pending.is_empty() {
-            match self.cq.pop(READ_DEADLINE.as_ref()) {
-                Ok(cqe) => process_cqe(cqe, &mut pending),
-                Err(RingPopError::Empty) => {
-                    log::error!("ring pop timed out");
-                    return Err(Error::new(EIO));
-                }
-                Err(_) => return Err(Error::new(EIO)),
-            }
+            process_cqe(pop_cqe(&mut self.cq, &self.pipe)?, &mut pending);
         }
 
         Ok(total_processed)
+    }
+}
+
+fn deadline_from_now() -> Option<TimeSpec> {
+    let mut ts = TimeSpec::default();
+    syscall::clock_gettime(syscall::CLOCK_MONOTONIC, &mut ts).ok()?;
+    ts.tv_sec += 15; // 15 seconds
+    Some(ts)
+}
+
+fn pop_cqe(cq: &mut BlockingConsumer<DiskOpCqe>, pipe: &Pipe) -> Result<DiskOpCqe> {
+    loop {
+        match cq.pop(deadline_from_now().as_ref()) {
+            Ok(cqe) => return Ok(cqe),
+            // TODO: consider to always notify_on_tail ahead to avoid race condition from is_wait_head?
+            Err(RingPopError::Empty) => pipe.notify_on_tail(),
+            Err(_) => return Err(Error::new(EIO)),
+        }
     }
 }
 
