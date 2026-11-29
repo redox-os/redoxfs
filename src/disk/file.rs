@@ -8,6 +8,7 @@ use syscall::error::{EIO, Error, Result};
 use crate::BLOCK_SIZE;
 use crate::disk::Disk;
 
+/// Used on Linux unconditionally. Used on RedoxOS when the disk doesn't support uring.
 pub struct DiskFile {
     pub file: File,
 }
@@ -64,11 +65,11 @@ impl DiskFile {
 }
 
 impl Disk for DiskFile {
-    unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
+    async unsafe fn read_at(&mut self, block: u64, buffer: &mut [u8]) -> Result<usize> {
         self.file.read_at(buffer, block * BLOCK_SIZE).or_eio()
     }
 
-    unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
+    async unsafe fn write_at(&mut self, block: u64, buffer: &[u8]) -> Result<usize> {
         self.file.write_at(buffer, block * BLOCK_SIZE).or_eio()
     }
 

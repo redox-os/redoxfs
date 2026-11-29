@@ -83,7 +83,7 @@ where
     }
 
     // Cleanup on unmount
-    scheme.fs.cleanup()?;
+    pollster::block_on(scheme.fs.cleanup())?;
 
     Ok(res)
 }
