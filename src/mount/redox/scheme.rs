@@ -12,9 +12,10 @@ use redox_path::RedoxScheme;
 use redox_path::RedoxStr;
 use redox_scheme::{CallerCtx, OpenResult, SendFdRequest, Socket, scheme::SchemeSync};
 use smallvec::SmallVec;
+use syscall::CapRights;
 use syscall::FobtainFdFlags;
 use syscall::MunmapFlags;
-use syscall::data::{Stat, StatVfs, StdFsCallMeta, TimeSpec};
+use syscall::data::{Stat, StatVfs, TimeSpec};
 use syscall::dirent::DirentBuf;
 use syscall::error::{
     EACCES, EBADF, EBUSY, EEXIST, EINVAL, EIO, EISDIR, ELOOP, ENOENT, ENOTDIR, ENOTEMPTY,
@@ -354,7 +355,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                     if flags & O_STAT != O_STAT
                         && let Some(fd) = self.other_scheme_fd_map.get(&node.id())
                     {
-                        return Ok(OpenResult::OtherScheme { fd: fd.dup(b"")? });
+                        return Ok(OpenResult::other_scheme(fd.dup(b"")?));
                     }
 
                     Handle::ResourceFile((
@@ -441,10 +442,8 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.handles.insert(id, handle);
 
-        Ok(OpenResult::ThisScheme {
-            number: id,
-            flags: NewFdFlags::POSITIONED,
-        })
+        Ok(OpenResult::this_scheme(id, NewFdFlags::POSITIONED)
+            .with_rights(CapRights::ALL, libredox::protocol::fd_type::FILE))
     }
 
     fn open_external(&mut self, redox_path: RedoxPath<'_>, flags: usize) -> Result<OpenResult> {
@@ -457,10 +456,8 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let handle = Handle::ResourceExternal((path, PhantomData));
         self.handles.insert(id, handle);
-        Ok(OpenResult::ThisScheme {
-            number: id,
-            flags: NewFdFlags::POSITIONED,
-        })
+        Ok(OpenResult::this_scheme(id, NewFdFlags::POSITIONED)
+            .with_rights(CapRights::ALL, libredox::protocol::fd_type::FILE))
     }
 
     fn unlink_internal(
@@ -887,6 +884,34 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         Ok(id)
     }
 
+    fn stdfscall_rights_table(&mut self) -> &'static [CapRights] {
+        use StdFsCallKind::*;
+        use libredox::protocol::rights::StdFsRights;
+        static TABLE: [CapRights; StdFsCallKind::max() as usize + 1] = {
+            let mut table = [CapRights::empty(); StdFsCallKind::max() as usize + 1];
+
+            table[Fchmod as usize] = StdFsRights::CAP_FCHMOD.into_cap_rights();
+            table[Fchown as usize] = StdFsRights::CAP_FCHOWN.into_cap_rights();
+            table[Getdents as usize] = StdFsRights::CAP_GETDENTS.into_cap_rights();
+            table[Fstat as usize] = StdFsRights::CAP_FSTAT.into_cap_rights();
+            table[Fstatvfs as usize] = StdFsRights::CAP_FSTATVFS.into_cap_rights();
+            table[Fsync as usize] = StdFsRights::CAP_FSYNC.into_cap_rights();
+            table[Ftruncate as usize] = StdFsRights::CAP_FTRUNCATE.into_cap_rights();
+            table[Futimens as usize] = StdFsRights::CAP_FUTIMENS.into_cap_rights();
+            table[Unlinkat as usize] = StdFsRights::CAP_UNLINKAT.into_cap_rights();
+            table[Relpathat as usize] = StdFsRights::CAP_RELPATHAT.into_cap_rights();
+            table[Lock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[Unlock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[GetLock as usize] = StdFsRights::CAP_FLOCK.into_cap_rights();
+            table[Frenameat as usize] = StdFsRights::CAP_RENAMEAT.into_cap_rights();
+            table[Flinkat as usize] = StdFsRights::CAP_FLINKAT.into_cap_rights();
+
+            table
+        };
+
+        &TABLE
+    }
+
     fn openat(
         &mut self,
         dirfd: usize,
@@ -955,7 +980,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         self.fs.tx(|tx| file.fchmod(mode, tx))
     }
 
-    fn fchown(&mut self, id: usize, new_uid: u32, new_gid: u32, _ctx: &CallerCtx) -> Result<()> {
+    fn fchown(&mut self, id: usize, new_uid: u32, new_gid: u32, ctx: &CallerCtx) -> Result<()> {
+        if ctx.uid != 0 {
+            return Err(Error::new(EPERM));
+        }
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
         self.fs.tx(|tx| file.fchown(new_uid, new_gid, tx))
     }
@@ -1141,7 +1169,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         self.fs.tx(|tx| file.funmap(fmaps, offset, size, tx))
     }
 
-    fn on_close(&mut self, id: usize) {
+    fn on_close(&mut self, id: usize, _pid: usize) {
         // println!("Close {}", id);
         let Some(file) = self.handles.remove(&id) else {
             return;
@@ -1245,27 +1273,6 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         self.other_scheme_fd_map.insert(node_id, other_scheme_fd);
         Ok(0)
-    }
-
-    fn std_fs_call(
-        &mut self,
-        id: usize,
-        kind: StdFsCallKind,
-        _payload: &mut [u8],
-        metadata: StdFsCallMeta,
-        ctx: &CallerCtx,
-    ) -> Result<usize> {
-        match kind {
-            StdFsCallKind::Fchown => {
-                let (new_uid, new_gid) = (metadata.arg1 as u32, metadata.arg2 >> 32 as u32);
-                let (_pid, uid, gid) = get_uid_gid_from_pid(&self.proc_creds_capability, ctx.pid)?;
-                if uid != 0 && (uid != ctx.uid || gid != ctx.gid) {
-                    return Err(Error::new(EPERM));
-                }
-                self.fchown(id, new_uid, new_gid as u32, ctx).map(|_| 0)
-            }
-            _ => Err(Error::new(EOPNOTSUPP)),
-        }
     }
 
     fn inode(&self, id: usize) -> Result<usize> {

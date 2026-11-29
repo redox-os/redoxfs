@@ -54,9 +54,9 @@ where
                         }
                         continue;
                     }
-                    RequestKind::OnClose { id } => {
-                        scheme.on_close(id);
-                        state.on_close(id);
+                    RequestKind::OnClose { id, pid } => {
+                        scheme.on_close(id, pid);
+                        state.on_close(id, pid);
                         continue;
                     }
                     RequestKind::OnDetach { id, pid } => {
