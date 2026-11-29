@@ -31,7 +31,7 @@ where
     let mut state = SchemeState::new();
     let mut scheme = FileScheme::new(scheme_name, mounted_path.clone(), filesystem, &socket)?;
 
-    redox_scheme::scheme::register_sync_scheme(
+    redox_scheme::scheme::register_async_scheme(
         &socket,
         &format!("{}", mountpoint.display()),
         &mut scheme,
@@ -75,7 +75,7 @@ where
                 }
             }
         };
-        let response = req.handle_sync(&mut scheme, &mut state);
+        let response = pollster::block_on(req.handle_async(&mut scheme, &mut state));
 
         if !socket.write_response(response, SignalBehavior::Restart)? {
             break;
