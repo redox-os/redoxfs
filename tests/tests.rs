@@ -13,34 +13,34 @@ use std::{env, fs, time};
 
 static IMAGE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
-fn with_redoxfs<T, F>(callback: F) -> T
+async fn with_redoxfs<T, F>(callback: F) -> T
 where
-    T: Send + Sync + 'static,
-    F: FnOnce(&str) -> T + Send + Sync + 'static,
+    F: AsyncFnOnce(&str) -> T,
 {
     let disk_path = format!("image{}.bin", IMAGE_SEQ.fetch_add(1, Relaxed));
 
     {
         let disk = DiskSparse::create(dbg!(&disk_path), 1024 * 1024 * 1024).unwrap();
         let ctime = dbg!(time::SystemTime::now().duration_since(time::UNIX_EPOCH)).unwrap();
-        FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos()).unwrap();
+        FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos())
+            .await
+            .unwrap();
     }
-    let res = callback(&disk_path);
+    let res = callback(&disk_path).await;
 
     dbg!(fs::remove_file(dbg!(disk_path))).unwrap();
 
     res
 }
 
-fn with_mounted<T, F>(callback: F) -> T
+async fn with_mounted<T, F>(callback: F) -> T
 where
-    T: Send + Sync + 'static,
-    F: FnOnce(&Path) -> T + Send + Sync + 'static,
+    F: AsyncFnOnce(&Path) -> T + std::panic::UnwindSafe,
 {
     let mount_path_o = format!("image{}", IMAGE_SEQ.fetch_add(1, Relaxed));
     let mount_path = mount_path_o.clone();
 
-    let res = with_redoxfs(move |fs| {
+    let res = with_redoxfs(async move |fs| {
         // At redox, we mount on /scheme/ path, no need an empty dir
         if cfg!(not(target_os = "redox")) {
             if !Path::new(&mount_path).exists() {
@@ -96,7 +96,9 @@ where
             real_path
         };
 
-        let res = catch_unwind(AssertUnwindSafe(|| callback(&real_path)));
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            pollster::block_on(callback(&real_path))
+        }));
 
         sleep(Duration::from_millis(200));
 
@@ -122,7 +124,8 @@ where
         }
 
         res.expect("Test failed")
-    });
+    })
+    .await;
 
     if cfg!(not(target_os = "redox")) {
         dbg!(fs::remove_dir_all(dbg!(mount_path_o))).unwrap();
@@ -131,16 +134,17 @@ where
     res
 }
 
-#[test]
-fn simple() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn simple() {
+    with_mounted(async |path| {
         dbg!(fs::create_dir(path.join("test"))).unwrap();
     })
+    .await
 }
 
-#[test]
-fn create_and_remove_file() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn create_and_remove_file() {
+    with_mounted(async |path| {
         let file_name = "test_file.txt";
         let file_path = path.join(file_name);
 
@@ -155,12 +159,13 @@ fn create_and_remove_file() {
         // Remove the file
         fs::remove_file(&file_path).unwrap();
         assert!(!fs::exists(&file_path).unwrap());
-    });
+    })
+    .await;
 }
 
-#[test]
-fn create_and_remove_directory() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn create_and_remove_directory() {
+    with_mounted(async |path| {
         let dir_name = "test_dir";
         let dir_path = path.join(dir_name);
 
@@ -195,12 +200,13 @@ fn create_and_remove_directory() {
         // Remove the directory
         fs::remove_dir(&dir_path).unwrap();
         assert!(!fs::exists(&dir_path).unwrap());
-    });
+    })
+    .await;
 }
 
-#[test]
-fn create_and_remove_symlink() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn create_and_remove_symlink() {
+    with_mounted(async |path| {
         let real_file = "real_file.txt";
         let real_path = path.join(real_file);
         let symlink_file = "symlink_to_real_file.txt";
@@ -237,14 +243,15 @@ fn create_and_remove_symlink() {
         // Remove the symlink
         fs::remove_file(&symlink_path).unwrap();
         assert!(!fs::exists(&symlink_path).unwrap());
-    });
+    })
+    .await;
 }
 
 #[cfg(target_os = "redox")]
-#[test]
-fn mmap() {
+#[pollster::test]
+async fn mmap() {
     //TODO
-    with_mounted(|path| {
+    with_mounted(async |path| {
         use std::slice;
 
         let path = dbg!(path.join("test"));
@@ -294,46 +301,55 @@ fn mmap() {
         mmap_inner(true);
         mmap_inner(false);
     })
+    .await
 }
 
 // TODO: When increasing the total_count to 8000, the Allocator's deallocate() function surfaces as "slow" according to flamegraph. This
 // appears to be the result of bulk deleting in this test, but I would bet that any filesystem that has lived for a long time would
 // start to see degraded performance due to this.
-#[test]
-fn many_create_write_list_find_read_delete() {
+#[pollster::test]
+async fn many_create_write_list_find_read_delete() {
     let disk = DiskMemory::new(1024 * 1024 * 1024);
     let ctime = time::SystemTime::now()
         .duration_since(time::UNIX_EPOCH)
         .unwrap();
-    let mut fs = FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos()).unwrap();
+    let mut fs = FileSystem::create(disk, None, ctime.as_secs(), ctime.subsec_nanos())
+        .await
+        .unwrap();
     let tree_ptr = TreePtr::<Node>::root();
     let total_count = 3000;
 
     // Create a bunch of files
     for i in 0..total_count {
-        let result = fs.tx(|tx| {
-            tx.create_node(
-                tree_ptr,
-                &format!("file{i:05}"),
-                Node::MODE_FILE | 0o644,
-                1,
-                0,
-            )
-        });
+        let result = fs
+            .tx(async |tx| {
+                tx.create_node(
+                    tree_ptr,
+                    &format!("file{i:05}"),
+                    Node::MODE_FILE | 0o644,
+                    1,
+                    0,
+                )
+                .await
+            })
+            .await;
         if result.is_err() {
             println!("Failure on create iteration {i}");
         }
 
         let file_node = result.unwrap();
-        let result = fs.tx(|tx| {
-            tx.write_node(
-                file_node.ptr(),
-                0,
-                format!("Hello World! #{i}").as_bytes(),
-                ctime.as_secs(),
-                ctime.subsec_nanos(),
-            )
-        });
+        let result = fs
+            .tx(async |tx| {
+                tx.write_node(
+                    file_node.ptr(),
+                    0,
+                    format!("Hello World! #{i}").as_bytes(),
+                    ctime.as_secs(),
+                    ctime.subsec_nanos(),
+                )
+                .await
+            })
+            .await;
         if result.is_err() {
             println!("Failure on write iteration {i}");
         }
@@ -343,7 +359,9 @@ fn many_create_write_list_find_read_delete() {
     // Confirm that they can be listed
     {
         let mut children = Vec::<DirEntry>::with_capacity(total_count);
-        fs.tx(|tx| tx.child_nodes(tree_ptr, &mut children)).unwrap();
+        fs.tx(async |tx| tx.child_nodes(tree_ptr, &mut children).await)
+            .await
+            .unwrap();
         assert_eq!(
             children.len(),
             total_count,
@@ -364,7 +382,9 @@ fn many_create_write_list_find_read_delete() {
 
     // Find and read the files
     for i in 0..total_count {
-        let result = fs.tx(|tx| tx.find_node(tree_ptr, &format!("file{i:05}")));
+        let result = fs
+            .tx(async |tx| tx.find_node(tree_ptr, &format!("file{i:05}")).await)
+            .await;
         if result.is_err() {
             println!("Failure on find node iteration {i}");
         }
@@ -372,15 +392,18 @@ fn many_create_write_list_find_read_delete() {
         let file_node = result.unwrap();
         let offset = 0;
         let mut buf = [0_u8; 32];
-        let result = fs.tx(|tx| {
-            tx.read_node(
-                file_node.ptr(),
-                offset,
-                &mut buf,
-                ctime.as_secs(),
-                ctime.subsec_nanos(),
-            )
-        });
+        let result = fs
+            .tx(async |tx| {
+                tx.read_node(
+                    file_node.ptr(),
+                    offset,
+                    &mut buf,
+                    ctime.as_secs(),
+                    ctime.subsec_nanos(),
+                )
+                .await
+            })
+            .await;
         if result.is_err() {
             println!("Failure on read iteration {i}");
         }
@@ -392,12 +415,17 @@ fn many_create_write_list_find_read_delete() {
     // Delete all the files
     for i in 0..total_count {
         let file_name = format!("file{i:05}");
-        if let Err(e) = fs.tx(|tx| tx.remove_node(tree_ptr, &file_name, Node::MODE_FILE)) {
+        if let Err(e) = fs
+            .tx(async |tx| tx.remove_node(tree_ptr, &file_name, Node::MODE_FILE).await)
+            .await
+        {
             println!("Failure on delete iteration {i}");
             panic!("{e}");
         }
 
-        let result = fs.tx(|tx| tx.find_node(tree_ptr, &file_name));
+        let result = fs
+            .tx(async |tx| tx.find_node(tree_ptr, &file_name).await)
+            .await;
         if result.is_ok() || result.unwrap_err().errno != syscall::error::ENOENT {
             println!("Failure on delete verification iteration {i}");
             panic!("Deletion appears to have failed");
@@ -405,9 +433,9 @@ fn many_create_write_list_find_read_delete() {
     }
 }
 
-#[test]
-fn many_write_read_delete_mounted() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn many_write_read_delete_mounted() {
+    with_mounted(async |path| {
         let total_count = 500;
 
         for i in 0..total_count {
@@ -431,31 +459,44 @@ fn many_write_read_delete_mounted() {
             fs::remove_file(&file_path).unwrap();
             assert!(!fs::exists(&file_path).unwrap());
         }
-    });
+    })
+    .await;
 }
 
-#[test]
-fn rename_no_replace() {
+#[pollster::test]
+async fn rename_no_replace() {
     let disk = DiskMemory::new(1024 * 1024 * 1024);
     let mut fs = FileSystem::create(disk, None, 0, 0)
+        .await
         .expect("Creating in memory file system should succeed");
 
     let root = TreePtr::root();
     let dir = fs
-        .tx(|tx| tx.create_node(root, "dir", Node::MODE_DIR, 0, 0))
+        .tx(async |tx| tx.create_node(root, "dir", Node::MODE_DIR, 0, 0).await)
+        .await
         .expect("Creating a directory should succeed");
     let source_file = fs
-        .tx(|tx| tx.create_node(root, "source", Node::MODE_FILE, 0, 0))
+        .tx(async |tx| tx.create_node(root, "source", Node::MODE_FILE, 0, 0).await)
+        .await
         .expect("Creating source file to copy should succeed");
     let no_clobber_file = fs
-        .tx(|tx| tx.create_node(root, "no_clobber", Node::MODE_FILE, 0, 0))
+        .tx(async |tx| {
+            tx.create_node(root, "no_clobber", Node::MODE_FILE, 0, 0)
+                .await
+        })
+        .await
         .expect("Creating second file to not clobber should succeed");
 
     // Rename /source to /target
-    fs.tx(|tx| tx.rename_node_no_replace(root, "source", root, "target"))
-        .expect("Renaming existing 'source' to non-existing 'target' should succeed");
+    fs.tx(async |tx| {
+        tx.rename_node_no_replace(root, "source", root, "target")
+            .await
+    })
+    .await
+    .expect("Renaming existing 'source' to non-existing 'target' should succeed");
     let target_file = fs
-        .tx(|tx| tx.find_node(root, "target"))
+        .tx(async |tx| tx.find_node(root, "target").await)
+        .await
         .expect("'target' should exist because we just renamed 'source' to 'target'");
     assert_eq!(
         source_file.id(),
@@ -465,7 +506,11 @@ fn rename_no_replace() {
 
     // Don't rename /target to /no_clobber
     let err = fs
-        .tx(|tx| tx.rename_node_no_replace(root, "target", root, "no_clobber"))
+        .tx(async |tx| {
+            tx.rename_node_no_replace(root, "target", root, "no_clobber")
+                .await
+        })
+        .await
         .expect_err("Renaming 'target' to existing 'no_clobber' should fail");
     assert_eq!(
         syscall::EEXIST,
@@ -480,7 +525,8 @@ fn rename_no_replace() {
 
     // Don't rename /target to /dir
     let err = fs
-        .tx(|tx| tx.rename_node_no_replace(root, "target", root, "dir"))
+        .tx(async |tx| tx.rename_node_no_replace(root, "target", root, "dir").await)
+        .await
         .expect_err("Renaming 'target' to existing directory 'dir' should fail");
     assert_eq!(
         syscall::EEXIST,
@@ -495,7 +541,8 @@ fn rename_no_replace() {
 
     // Don't rename /dir to /target
     let err = fs
-        .tx(|tx| tx.rename_node_no_replace(root, "dir", root, "target"))
+        .tx(async |tx| tx.rename_node_no_replace(root, "dir", root, "target").await)
+        .await
         .expect_err("Renaming 'dir' to existing file 'target' should fail");
     assert_eq!(
         syscall::EEXIST,
@@ -510,7 +557,11 @@ fn rename_no_replace() {
 
     // Don't rename /target to /target
     let err = fs
-        .tx(|tx| tx.rename_node_no_replace(root, "target", root, "target"))
+        .tx(async |tx| {
+            tx.rename_node_no_replace(root, "target", root, "target")
+                .await
+        })
+        .await
         .expect_err("Renaming 'target' to itself should fail");
     assert_eq!(
         syscall::EEXIST,
@@ -519,52 +570,67 @@ fn rename_no_replace() {
     );
 
     // Rename /target to /dir/target
-    fs.tx(|tx| tx.rename_node_no_replace(root, "target", dir.ptr(), "target"))
-        .expect("Renaming /target to /dir/target should succeed");
+    fs.tx(async |tx| {
+        tx.rename_node_no_replace(root, "target", dir.ptr(), "target")
+            .await
+    })
+    .await
+    .expect("Renaming /target to /dir/target should succeed");
     let moved_target = fs
-        .tx(|tx| tx.find_node(dir.ptr(), "target"))
+        .tx(async |tx| tx.find_node(dir.ptr(), "target").await)
+        .await
         .expect("'target' should have moved to /dir/target");
     assert_eq!(target_file.id(), moved_target.id());
 
     // Rename /dir to /newdir
-    fs.tx(|tx| tx.rename_node_no_replace(root, "dir", root, "newdir"))
+    fs.tx(async |tx| tx.rename_node_no_replace(root, "dir", root, "newdir").await)
+        .await
         .expect("Renaming 'dir' to 'newdir' should succeed");
 }
 
-#[test]
-fn rename_works() {
+#[pollster::test]
+async fn rename_works() {
     let disk = DiskMemory::new(1024 * 1024 * 1024);
     let mut fs = FileSystem::create(disk, None, 0, 0)
+        .await
         .expect("Creating in memory file system should succeed");
 
     let root = TreePtr::root();
     let dir = fs
-        .tx(|tx| tx.create_node(root, "dir", Node::MODE_DIR, 0, 0))
+        .tx(async |tx| tx.create_node(root, "dir", Node::MODE_DIR, 0, 0).await)
+        .await
         .expect("Creating a directory should succeed");
     let source_file = fs
-        .tx(|tx| tx.create_node(root, "source", Node::MODE_FILE, 0, 0))
+        .tx(async |tx| tx.create_node(root, "source", Node::MODE_FILE, 0, 0).await)
+        .await
         .expect("Creating source file should succeed");
     let target_file_orig = fs
-        .tx(|tx| tx.create_node(root, "target", Node::MODE_FILE, 0, 0))
+        .tx(async |tx| tx.create_node(root, "target", Node::MODE_FILE, 0, 0).await)
+        .await
         .expect("Creating target file should succeed");
 
     // Rename /source to /source2
-    fs.tx(|tx| tx.rename_node(root, "source", root, "source2"))
+    fs.tx(async |tx| tx.rename_node(root, "source", root, "source2").await)
+        .await
         .expect("Renaming existing 'source' to non-existing 'source2' should succeed");
     let source2_file = fs
-        .tx(|tx| tx.find_node(root, "source2"))
+        .tx(async |tx| tx.find_node(root, "source2").await)
+        .await
         .expect("'source2' should exist because we just renamed 'source' to 'source2'");
     assert_eq!(source_file.id(), source2_file.id());
     let err = fs
-        .tx(|tx| tx.find_node(root, "source"))
+        .tx(async |tx| tx.find_node(root, "source").await)
+        .await
         .expect_err("'source' should not exist because it was moved");
     assert_eq!(syscall::ENOENT, err.errno);
 
     // Rename /source2 to /target
-    fs.tx(|tx| tx.rename_node(root, "source2", root, "target"))
+    fs.tx(async |tx| tx.rename_node(root, "source2", root, "target").await)
+        .await
         .expect("Renaming existing 'source2' to existing 'target' should succeed");
     let target_file_mv = fs
-        .tx(|tx| tx.find_node(root, "target"))
+        .tx(async |tx| tx.find_node(root, "target").await)
+        .await
         .expect("'target' should exist because the rename succeeded");
     assert_ne!(
         target_file_orig.id(),
@@ -610,10 +676,12 @@ fn rename_works() {
     // );
 
     // Rename /target to /target
-    fs.tx(|tx| tx.rename_node(root, "target", root, "target"))
+    fs.tx(async |tx| tx.rename_node(root, "target", root, "target").await)
+        .await
         .expect("Renaming 'target' to itself should succeed");
     let target_self_mv = fs
-        .tx(|tx| tx.find_node(root, "target"))
+        .tx(async |tx| tx.find_node(root, "target").await)
+        .await
         .expect("'target' should exist because rename succeeded");
     assert_eq!(
         target_file_mv.id(),
@@ -622,21 +690,24 @@ fn rename_works() {
     );
 
     // Rename /target to /dir/target
-    fs.tx(|tx| tx.rename_node(root, "target", dir.ptr(), "target"))
+    fs.tx(async |tx| tx.rename_node(root, "target", dir.ptr(), "target").await)
+        .await
         .expect("Renaming /target to /dir/target should succeed");
     let moved_target = fs
-        .tx(|tx| tx.find_node(dir.ptr(), "target"))
+        .tx(async |tx| tx.find_node(dir.ptr(), "target").await)
+        .await
         .expect("'target' should have moved to /dir/target");
     assert_eq!(target_file_mv.id(), moved_target.id());
 
     // Rename /dir to /newdir
-    fs.tx(|tx| tx.rename_node(root, "dir", root, "newdir"))
+    fs.tx(async |tx| tx.rename_node(root, "dir", root, "newdir").await)
+        .await
         .expect("Renaming 'dir' to 'newdir' should succeed");
 }
 
-#[test]
-fn temporary_file() {
-    with_mounted(|path| {
+#[pollster::test]
+async fn temporary_file() {
+    with_mounted(async |path| {
         let file_path = path.join("temp");
         let mut file = fs::File::create_new(&file_path).expect("failed to create temp file");
 
@@ -653,5 +724,6 @@ fn temporary_file() {
             .expect("failed to read temp file");
 
         assert_eq!(read_data, write_data);
-    });
+    })
+    .await;
 }

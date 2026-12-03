@@ -1,3 +1,4 @@
+use core::unreachable;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::mem;
@@ -7,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use alloc::borrow::Cow;
 use libredox::Fd;
+use pollster::block_on;
 use redox_path::RedoxReference;
 use redox_path::RedoxScheme;
 use redox_path::RedoxStr;
@@ -146,13 +148,13 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
             // XXX What should the limit be?
             assert!(node.data().is_symlink());
             let mut buf = [0; 4096];
-            let count = tx.read_node(
+            let count = block_on(tx.read_node(
                 node.ptr(),
                 0,
                 &mut buf,
                 atime.as_secs(),
                 atime.subsec_nanos(),
-            )?;
+            ))?;
 
             let path = str::from_utf8(&buf[..count]).or(Err(Error::new(EINVAL)))?;
             let path = RedoxStr::new(path).ok_or(Error::new(EINVAL))?;
@@ -223,9 +225,9 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         //TODO: try to move things into one transaction
         let scheme_name = &self.scheme_name;
         let mut nodes = SmallVec::new();
-        let node_opt = self
-            .fs
-            .tx(|tx| Self::path_nodes(scheme_name, tx, start_ptr, &path, uid, gid, &mut nodes))?;
+        let node_opt = block_on(self.fs.tx(async |tx| {
+            Self::path_nodes(scheme_name, tx, start_ptr, &path, uid, gid, &mut nodes)
+        }))?;
         let parent_ptr_opt = nodes.last().map(|x| x.0.ptr());
         let handle: Handle<D> = match node_opt {
             ResolveResult::External(path) => return self.open_external(path, flags),
@@ -240,7 +242,10 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         }
 
                         let mut children = Vec::new();
-                        self.fs.tx(|tx| tx.child_nodes(node.ptr(), &mut children))?;
+                        block_on(
+                            self.fs
+                                .tx(async |tx| tx.child_nodes(node.ptr(), &mut children).await),
+                        )?;
 
                         let mut data = Vec::new();
                         for child in children.iter() {
@@ -284,7 +289,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                 {
                     // Without O_NOFOLLOW, we have to continue traversing symlink
                     let mut resolve_nodes = SmallVec::new();
-                    let resolved = self.fs.tx(|tx| {
+                    let resolved = block_on(self.fs.tx(async |tx| {
                         Self::resolve_symlink(
                             scheme_name,
                             tx,
@@ -294,7 +299,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                             node,
                             &mut resolve_nodes,
                         )
-                    })?;
+                    }))?;
                     return match resolved {
                         ResolveResult::Normal(redox_reference) => {
                             self.open(redox_reference, flags, ctx)
@@ -346,9 +351,10 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         }
 
                         let mtime = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-                        self.fs.tx(|tx| {
+                        block_on(self.fs.tx(async |tx| {
                             tx.truncate_node(node_ptr, 0, mtime.as_secs(), mtime.subsec_nanos())
-                        })?;
+                                .await
+                        }))?;
                     }
 
                     if flags & O_STAT != O_STAT
@@ -393,23 +399,25 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                     Node::MODE_FILE
                 };
 
-                let node_ptr = self.fs.tx(|tx| {
+                let node_ptr = block_on(self.fs.tx(async |tx| {
                     let ctime = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-                    let mut node = tx.create_node(
-                        parent.ptr(),
-                        &last_part,
-                        mode_type as u16 | (flags as u16 & Node::MODE_PERM),
-                        ctime.as_secs(),
-                        ctime.subsec_nanos(),
-                    )?;
+                    let mut node = tx
+                        .create_node(
+                            parent.ptr(),
+                            &last_part,
+                            mode_type as u16 | (flags as u16 & Node::MODE_PERM),
+                            ctime.as_secs(),
+                            ctime.subsec_nanos(),
+                        )
+                        .await?;
                     let node_ptr = node.ptr();
                     if node.data().uid() != uid || node.data().gid() != gid {
                         node.data_mut().set_uid(uid);
                         node.data_mut().set_gid(gid);
-                        tx.sync_tree(node)?;
+                        tx.sync_tree(node).await?;
                     }
                     Ok(node_ptr)
-                })?;
+                }))?;
 
                 if dir {
                     Handle::ResourceDir((
@@ -433,7 +441,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                 .or_insert_with(FileMmapInfo::new);
             if !fmap_info.in_use() {
                 // Notify filesystem of open
-                self.fs.tx(|tx| tx.on_open_node(node_ptr))?;
+                block_on(self.fs.tx(async |tx| tx.on_open_node(node_ptr)))?;
             }
             fmap_info.open_fds += 1;
         }
@@ -475,7 +483,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
 
         let scheme_name = &self.scheme_name;
 
-        let unlink_result = self.fs.tx(|tx| {
+        let unlink_result = block_on(self.fs.tx(async |tx| {
             let mut nodes = SmallVec::new();
 
             let Some((child, child_name)) =
@@ -502,6 +510,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         return Err(Error::new(EACCES));
                     }
                     tx.remove_node(parent.ptr(), &child_name, Node::MODE_DIR)
+                        .await
                 } else {
                     Err(Error::new(ENOTDIR))
                 }
@@ -521,12 +530,12 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                         Node::MODE_FILE
                     };
 
-                    tx.remove_node(parent.ptr(), &child_name, mode)
+                    tx.remove_node(parent.ptr(), &child_name, mode).await
                 } else {
                     Err(Error::new(EISDIR))
                 }
             }
-        });
+        }));
 
         let Some(node_id) = unlink_result? else {
             return Ok(());
@@ -556,10 +565,10 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let mut node_name = String::new();
         loop {
             let node_res = match part_opt {
-                None => tx.read_tree(node_ptr),
+                None => block_on(tx.read_tree(node_ptr)),
                 Some(part) => {
                     node_name = part.to_string();
-                    tx.find_node(node_ptr, part)
+                    block_on(tx.find_node(node_ptr, part))
                 }
             };
 
@@ -654,7 +663,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                 return Err(Error::new(EBUSY));
             }
         };
-        let orig_node = tx.read_tree(file.node_ptr())?;
+        let orig_node = block_on(tx.read_tree(file.node_ptr()))?;
         if !orig_node.data().owner(uid) {
             // println!("orig_node not owned by caller {}", uid);
             return Err(Error::new(EACCES));
@@ -691,7 +700,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                 }
 
                 let mut children = Vec::new();
-                tx.child_nodes(new_node.ptr(), &mut children)?;
+                block_on(tx.child_nodes(new_node.ptr(), &mut children))?;
 
                 if !children.is_empty() {
                     // println!("new dir not empty");
@@ -725,15 +734,16 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
 
         let scheme_name = &self.scheme_name;
-        self.fs.tx(|tx| {
+        block_on(self.fs.tx(async |tx| {
             let (_, orig_node, new_parent, new_name) =
                 Self::validate_new_link(scheme_name, file, start_ptr, &new_path, uid, gid, tx)?;
 
-            tx.link_node(new_parent.ptr(), new_name.as_ref(), orig_node.ptr())?;
+            tx.link_node(new_parent.ptr(), new_name.as_ref(), orig_node.ptr())
+                .await?;
 
             file.set_path(new_path.as_ref());
             Ok(0)
-        })
+        }))
     }
 
     fn frename_internal(
@@ -790,7 +800,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
 
         let scheme_name = &self.scheme_name;
         let old_name = old_name.as_ref();
-        self.fs.tx(|tx| {
+        block_on(self.fs.tx(async |tx| {
             let mut old_nodes = SmallVec::new();
             let Some((orig_node, _)) = Self::path_nodes(
                 scheme_name,
@@ -835,7 +845,11 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
             }
 
             if flags & libredox::flag::RENAME_NOREPLACE != 0 {
-                if tx.find_node(new_parent.ptr(), new_name.as_ref()).is_ok() {
+                if tx
+                    .find_node(new_parent.ptr(), new_name.as_ref())
+                    .await
+                    .is_ok()
+                {
                     return Err(Error::new(EEXIST));
                 }
             }
@@ -847,7 +861,7 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                     }
 
                     let mut children = Vec::new();
-                    tx.child_nodes(new_node.ptr(), &mut children)?;
+                    tx.child_nodes(new_node.ptr(), &mut children).await?;
                     if !children.is_empty() {
                         return Err(Error::new(ENOTEMPTY));
                     }
@@ -863,10 +877,11 @@ impl<'sock, D: Disk> FileScheme<'sock, D> {
                 old_name.as_ref(),
                 new_parent.ptr(),
                 new_name.as_ref(),
-            )?;
+            )
+            .await?;
 
             Ok(())
-        })?;
+        }))?;
 
         Ok(0)
     }
@@ -928,7 +943,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
     ) -> Result<usize> {
         // println!("Read {}, {:X} {}", id, buf.as_ptr() as usize, buf.len());
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.read(&mut self.fmap, buf, offset, tx))
+        block_on(
+            self.fs
+                .tx(async |tx| file.read(&mut self.fmap, buf, offset, tx)),
+        )
     }
 
     fn write(
@@ -941,23 +959,26 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
     ) -> Result<usize> {
         // println!("Write {}, {:X} {}", id, buf.as_ptr() as usize, buf.len());
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.write(&mut self.fmap, buf, offset, tx))
+        block_on(
+            self.fs
+                .tx(async |tx| file.write(&mut self.fmap, buf, offset, tx)),
+        )
     }
 
     fn fsize(&mut self, id: usize, _ctx: &CallerCtx) -> Result<u64> {
         // println!("Seek {}, {} {}", id, pos, whence);
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.fsize(tx))
+        block_on(self.fs.tx(async |tx| file.fsize(tx)))
     }
 
     fn fchmod(&mut self, id: usize, mode: u16, _ctx: &CallerCtx) -> Result<()> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.fchmod(mode, tx))
+        block_on(self.fs.tx(async |tx| file.fchmod(mode, tx)))
     }
 
     fn fchown(&mut self, id: usize, new_uid: u32, new_gid: u32, _ctx: &CallerCtx) -> Result<()> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.fchown(new_uid, new_gid, tx))
+        block_on(self.fs.tx(async |tx| file.fchown(new_uid, new_gid, tx)))
     }
 
     fn fcntl(&mut self, id: usize, cmd: usize, arg: usize, _ctx: &CallerCtx) -> Result<usize> {
@@ -1071,7 +1092,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
     fn fstat(&mut self, id: usize, stat: &mut Stat, _ctx: &CallerCtx) -> Result<()> {
         // println!("Fstat {}, {:X}", id, stat as *mut Stat as usize);
         let file = Handle::get_resource(self.handles.get(&id))?;
-        self.fs.tx(|tx| file.stat(stat, tx))
+        block_on(self.fs.tx(async |tx| file.stat(stat, tx)))
     }
 
     fn fstatvfs(&mut self, id: usize, stat: &mut StatVfs, _ctx: &CallerCtx) -> Result<()> {
@@ -1089,19 +1110,19 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
         let fmaps = &mut self.fmap;
 
-        self.fs.tx(|tx| file.sync(fmaps, tx))
+        block_on(self.fs.tx(async |tx| file.sync(fmaps, tx)))
     }
 
     fn ftruncate(&mut self, id: usize, len: u64, _ctx: &CallerCtx) -> Result<()> {
         // println!("Ftruncate {}, {}", id, len);
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.truncate(len, tx))
+        block_on(self.fs.tx(async |tx| file.truncate(len, tx)))
     }
 
     fn futimens(&mut self, id: usize, times: &[TimeSpec], _ctx: &CallerCtx) -> Result<()> {
         // println!("Futimens {}, {}", id, times.len());
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.utimens(times, tx))
+        block_on(self.fs.tx(async |tx| file.utimens(times, tx)))
     }
 
     fn getdents<'buf>(
@@ -1111,7 +1132,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         opaque_offset: u64,
     ) -> Result<DirentBuf<&'buf mut [u8]>> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
-        self.fs.tx(|tx| file.getdents(buf, opaque_offset, tx))
+        block_on(self.fs.tx(async |tx| file.getdents(buf, opaque_offset, tx)))
     }
 
     fn mmap_prep(
@@ -1125,7 +1146,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
         let fmaps = &mut self.fmap;
 
-        self.fs.tx(|tx| file.fmap(fmaps, flags, size, offset, tx))
+        block_on(
+            self.fs
+                .tx(async |tx| file.fmap(fmaps, flags, size, offset, tx)),
+        )
     }
     fn munmap(
         &mut self,
@@ -1138,7 +1162,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         let file = Handle::get_resource_mut(self.handles.get_mut(&id))?;
         let fmaps = &mut self.fmap;
 
-        self.fs.tx(|tx| file.funmap(fmaps, offset, size, tx))
+        block_on(self.fs.tx(async |tx| file.funmap(fmaps, offset, size, tx)))
     }
 
     fn on_close(&mut self, id: usize) {
@@ -1162,7 +1186,7 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
         // Check if node no longer in use
         if !file_info.in_use() {
             // Notify filesystem of close
-            if let Err(err) = self.fs.tx(|tx| tx.on_close_node(node_ptr)) {
+            if let Err(err) = block_on(self.fs.tx(async |tx| tx.on_close_node(node_ptr).await)) {
                 log::error!("failed to close node {}: {}", node_ptr.id(), err);
             }
 
@@ -1192,7 +1216,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
 
         let parent_resource_ptr = parent_resource.node_ptr();
 
-        let parent_node = self.fs.tx(|tx| tx.read_tree(parent_resource_ptr))?;
+        let parent_node = block_on(
+            self.fs
+                .tx(async |tx| tx.read_tree(parent_resource_ptr).await),
+        )?;
         if !parent_node.data().is_dir() {
             return Err(Error::new(ENOTDIR));
         }
@@ -1214,9 +1241,10 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
             let mode_type = stat.st_mode as u16 & Node::MODE_TYPE;
 
             let flags = 0o777;
-            let node_ptr = self.fs.tx(|tx| {
+            let node_ptr = block_on(self.fs.tx(async |tx| {
                 if tx
                     .find_node(parent_resource_ptr, last_part.as_ref())
+                    .await
                     .is_ok()
                 {
                     // If the file already exists, we cannot create it again
@@ -1224,21 +1252,21 @@ impl<'sock, D: Disk> SchemeSync for FileScheme<'sock, D> {
                 }
 
                 let ctime = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-                let mut node = tx.create_node(
+                let mut node = block_on(tx.create_node(
                     parent_resource_ptr,
                     last_part.as_ref(),
                     mode_type | (flags as u16 & Node::MODE_PERM),
                     ctime.as_secs(),
                     ctime.subsec_nanos(),
-                )?;
+                ))?;
                 let node_ptr = node.ptr();
                 if node.data().uid() != uid || node.data().gid() != gid {
                     node.data_mut().set_uid(uid);
                     node.data_mut().set_gid(gid);
-                    tx.sync_tree(node)?;
+                    block_on(tx.sync_tree(node))?;
                 }
                 Ok(node_ptr)
-            })?;
+            }))?;
 
             node_ptr.id()
         };

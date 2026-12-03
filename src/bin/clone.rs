@@ -1,7 +1,3 @@
-extern crate redoxfs;
-extern crate syscall;
-extern crate uuid;
-
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs, process};
@@ -49,7 +45,7 @@ fn main() {
         }
     };
 
-    let mut fs_old = match FileSystem::open(disk_old, None, None, false) {
+    let mut fs_old = match pollster::block_on(FileSystem::open(disk_old, None, None, false)) {
         Ok(fs) => fs,
         Err(err) => {
             println!(
@@ -95,13 +91,13 @@ fn main() {
     };
 
     let ctime = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let mut fs = match FileSystem::create_reserved(
+    let mut fs = match pollster::block_on(FileSystem::create_reserved(
         disk,
         None,
         &bootloader,
         ctime.as_secs(),
         ctime.subsec_nanos(),
-    ) {
+    )) {
         Ok(fs) => fs,
         Err(err) => {
             println!(
@@ -129,7 +125,7 @@ fn main() {
         }
     });
     eprintln!();
-    match clone_res {
+    match pollster::block_on(clone_res) {
         Ok(()) => (),
         Err(err) => {
             println!(
