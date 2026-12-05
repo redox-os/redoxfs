@@ -890,3 +890,112 @@ impl range_tree::Value for Fmap {
         )
     }
 }
+
+macro_rules! for_both {
+    ($e:ident, $c:ident, $($args:tt)*) => {
+        match $e {
+            OpaqueResource::Dir(v) => <DirResource as Resource<D>>::$c(v, $($args)*),
+            OpaqueResource::File(v) => <FileResource as Resource<D>>::$c(v, $($args)*),
+        }
+    };
+    ($e: ident, $c: ident) => {
+        for_both!($e,$c,)
+    };
+}
+
+pub enum OpaqueResource {
+    Dir(DirResource),
+    File(FileResource),
+}
+
+impl<D: Disk> Resource<D> for OpaqueResource {
+    fn parent_ptr_opt(&self) -> Option<TreePtr<Node>> {
+        for_both!(self, parent_ptr_opt)
+    }
+
+    fn node_ptr(&self) -> TreePtr<Node> {
+        for_both!(self, node_ptr)
+    }
+
+    fn uid(&self) -> u32 {
+        for_both!(self, uid)
+    }
+
+    fn set_path(&mut self, path: &str) {
+        for_both!(self, set_path, path)
+    }
+
+    fn read(
+        &mut self,
+        fmaps: &mut Fmaps,
+        buf: &mut [u8],
+        offset: u64,
+        tx: &mut Transaction<D>,
+    ) -> Result<usize> {
+        for_both!(self, read, fmaps, buf, offset, tx)
+    }
+
+    fn write(
+        &mut self,
+        fmaps: &mut Fmaps,
+        buf: &[u8],
+        offset: u64,
+        tx: &mut Transaction<D>,
+    ) -> Result<usize> {
+        for_both!(self, write, fmaps, buf, offset, tx)
+    }
+
+    fn fsize(&mut self, tx: &mut Transaction<D>) -> Result<u64> {
+        for_both!(self, fsize, tx)
+    }
+
+    fn fmap(
+        &mut self,
+        fmaps: &mut Fmaps,
+        flags: MapFlags,
+        size: usize,
+        offset: u64,
+        tx: &mut Transaction<D>,
+    ) -> Result<usize> {
+        for_both!(self, fmap, fmaps, flags, size, offset, tx)
+    }
+
+    fn funmap(
+        &mut self,
+        fmaps: &mut Fmaps,
+        offset: u64,
+        size: usize,
+        tx: &mut Transaction<D>,
+    ) -> Result<()> {
+        for_both!(self, funmap, fmaps, offset, size, tx)
+    }
+
+    fn fcntl(&mut self, cmd: usize, arg: usize) -> Result<usize> {
+        for_both!(self, fcntl, cmd, arg)
+    }
+
+    fn path(&self) -> &str {
+        for_both!(self, path)
+    }
+
+    fn sync(&mut self, fmaps: &mut Fmaps, tx: &mut Transaction<D>) -> Result<()> {
+        for_both!(self, sync, fmaps, tx)
+    }
+
+    fn truncate(&mut self, len: u64, tx: &mut Transaction<D>) -> Result<()> {
+        for_both!(self, truncate, len, tx)
+    }
+
+    fn utimens(&mut self, times: &[TimeSpec], tx: &mut Transaction<D>) -> Result<()> {
+        for_both!(self, utimens, times, tx)
+    }
+
+    fn getdents<'buf>(
+        &mut self,
+        buf: DirentBuf<&'buf mut [u8]>,
+        opaque_offset: u64,
+        tx: &mut Transaction<D>,
+    ) -> Result<DirentBuf<&'buf mut [u8]>> {
+        for_both!(self, getdents, buf, opaque_offset, tx)
+    }
+}
